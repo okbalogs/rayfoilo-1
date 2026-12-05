@@ -60,6 +60,18 @@ Deno.test("Grok AI", async (s) => {
     assertEquals(bad.status, 400);
   });
 
+  await s.step("a Groq key (gsk_) is sent to Groq with a Groq model", async () => {
+    const g = setup({ XAI_API_KEY: "gsk_test" }, (c) => (c.url === "https://api.groq.com/openai/v1/chat/completions" ? { json: { choices: [{ message: { role: "assistant", content: JSON.stringify(plan) } }] } } : undefined));
+    const { token } = g.addUser("gina@example.com");
+    const r = await g.req("POST", "/v1/ai/plan", { token, body: { budget: 100000, currency: "NGN", occupation: "Nurse" } });
+    assertEquals(r.status, 200, JSON.stringify(r.json));
+    assertEquals(r.json.model, "openai/gpt-oss-120b");
+    const b = g.calls.at(-1)!.body as { model: string; reasoning_effort: string; max_tokens: number };
+    assertEquals(g.calls.at(-1)!.headers.authorization, "Bearer gsk_test");
+    assertEquals(b.reasoning_effort, "low");
+    assertEquals(b.max_tokens, 3000);
+  });
+
   await s.step("plan needs sign-in and valid input", async () => {
     assertEquals((await t.req("POST", "/v1/ai/plan", { body: { budget: 1, currency: "NGN", occupation: "x" } })).status, 401);
     const { token } = t.addUser("bad@example.com");

@@ -20,8 +20,9 @@ const schema = z.object({
   CORS_ORIGINS: list,
 
   XAI_API_KEY: z.string().optional(),
-  XAI_MODEL: z.string().default("grok-4-1-fast-non-reasoning"),
-  XAI_API_BASE: z.string().url().default("https://api.x.ai/v1"),
+  /** Optional overrides. Defaults depend on the key: xAI Grok, or Groq for gsk_ keys (services/grok.ts). */
+  XAI_MODEL: z.string().optional(),
+  XAI_API_BASE: z.string().url().optional(),
 
   PAYSTACK_SECRET_KEY: z.string().optional(),
   PAYSTACK_API_BASE: z.string().url().default("https://api.paystack.co"),

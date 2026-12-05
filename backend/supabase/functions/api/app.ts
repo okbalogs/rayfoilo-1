@@ -1,3 +1,4 @@
+import { aiProvider } from "./services/grok.ts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
@@ -33,7 +34,7 @@ export function createApp(deps: Deps) {
     await next();
   });
 
-  app.get("/health", (c) => c.json({ ok: true, ai: !!deps.env.XAI_API_KEY, billing: !!deps.env.PAYSTACK_SECRET_KEY }));
+  app.get("/health", (c) => c.json({ ok: true, ai: deps.env.XAI_API_KEY ? aiProvider(deps.env).name : false, billing: !!deps.env.PAYSTACK_SECRET_KEY }));
   app.route("/v1/me", me);
   app.route("/v1/ai", ai);
   app.route("/v1/billing", billing);

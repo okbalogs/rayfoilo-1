@@ -13,13 +13,14 @@ name: Deploy Supabase backend
 # Repository settings (Settings → Secrets and variables → Actions):
 #   Secrets:    SUPABASE_ACCESS_TOKEN   https://supabase.com/dashboard/account/tokens
 #               SUPABASE_DB_PASSWORD    the database password chosen when creating the project
-#               XAI_API_KEY             Grok (https://console.x.ai). Optional: AI falls back offline without it
+#               XAI_API_KEY             AI key: xAI Grok (xai-…, https://console.x.ai) or Groq (gsk_…, https://console.groq.com).
+#                                       Optional: AI falls back offline without it
 #               PAYSTACK_SECRET_KEY     Paystack secret key (sk_test_… or sk_live_…). Optional
 #               GOOGLE_CLIENT_ID,       Google sign-in (OAuth "Web application" client from Google Cloud).
 #               GOOGLE_CLIENT_SECRET    Optional: the Google button stays hidden without them
 #   Variables:  SUPABASE_PROJECT_REF    the project ref (Project Settings → General, or the <ref> in <ref>.supabase.co)
 #               SITE_URL                the deployed website, e.g. https://rayfolio.example
-#               XAI_MODEL               optional Grok model override (default grok-4-1-fast-non-reasoning)
+#               XAI_MODEL               optional model override (default grok-4-1-fast-non-reasoning, or openai/gpt-oss-120b for Groq keys)
 
 on:
   workflow_dispatch:
@@ -118,31 +119,29 @@ jobs:
           echo "Auth Site URL set to $site"
           if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then echo "Google sign-in enabled"; else echo "Google sign-in not configured (add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET secrets)"; fi
 
-      - name: Check Grok (same request shape as the planner)
+      - name: Check the AI key (same request shape as the planner)
         if: steps.cfg.outputs.ready == 'true'
         env:
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
-          XAI_MODEL: ${{ vars.XAI_MODEL || 'grok-4-1-fast-non-reasoning' }}
+          XAI_MODEL: ${{ vars.XAI_MODEL }}
         run: |
           if [ -z "$XAI_API_KEY" ]; then echo "::warning::XAI_API_KEY is not set: the AI planner and coach use their offline fallbacks"; exit 0; fi
-          # Hints only (never prints the key): common mix-ups.
-          case "$XAI_API_KEY" in
-            gsk_*) echo "::error::XAI_API_KEY looks like a Groq key (starts with gsk_). RAYFOLIO uses xAI's Grok: create a key at https://console.x.ai (it starts with xai-)." ;;
-            sk-*)  echo "::error::XAI_API_KEY looks like an OpenAI-style key (starts with sk-). Create an xAI key at https://console.x.ai (it starts with xai-)." ;;
-            xai-*) ;;
-            *)     echo "::warning::XAI_API_KEY does not start with xai-, which xAI keys normally do." ;;
+          [ "$XAI_API_KEY" = "$(printf '%s' "$XAI_API_KEY" | tr -d '[:space:]')" ] || echo "::warning::XAI_API_KEY has spaces or line breaks around it (the function trims them)."
+          key=$(printf '%s' "$XAI_API_KEY" | tr -d '[:space:]')
+          # Same choice as services/grok.ts: gsk_ keys are Groq, everything else xAI Grok.
+          case "$key" in
+            gsk_*) name=Groq; url=https://api.groq.com/openai/v1/chat/completions; model=${XAI_MODEL:-openai/gpt-oss-120b}; extra='{reasoning_effort: "low", max_tokens: 1500}' ;;
+            *)     name=Grok; url=https://api.x.ai/v1/chat/completions; model=${XAI_MODEL:-grok-4-1-fast-non-reasoning}; extra='{max_tokens: 200}' ;;
           esac
-          [ "$XAI_API_KEY" = "$(printf '%s' "$XAI_API_KEY" | tr -d '[:space:]')" ] || echo "::error::XAI_API_KEY contains spaces or line breaks: paste it again without them."
-          body=$(jq -n --arg m "$XAI_MODEL" '{model: $m, max_tokens: 200, temperature: 0,
-            messages: [{role: "user", content: "Reply with a JSON object with ok set to true."}],
-            response_format: {type: "json_schema", json_schema: {name: "probe", strict: true,
-              schema: {type: "object", additionalProperties: false, required: ["ok"], properties: {ok: {type: "boolean"}}}}}}')
-          code=$(curl -sS -o /tmp/grok.json -w '%{http_code}' https://api.x.ai/v1/chat/completions \
-            -H "Authorization: Bearer $XAI_API_KEY" -H "Content-Type: application/json" -d "$body")
-          echo "Grok HTTP $code with model $XAI_MODEL"
-          if [ "$code" = 200 ]; then jq -r '.choices[0].message.content' /tmp/grok.json; else
-            jq -r '.error // .code // .' /tmp/grok.json 2>/dev/null | head -c 600 || head -c 600 /tmp/grok.json
-            echo "::error::Grok answered HTTP $code for model $XAI_MODEL: the app falls back to its offline planner"; exit 1
+          body=$(jq -n --arg m "$model" "{model: \$m, temperature: 0,
+            messages: [{role: \"user\", content: \"Reply with a JSON object with ok set to true.\"}],
+            response_format: {type: \"json_schema\", json_schema: {name: \"probe\", strict: true,
+              schema: {type: \"object\", additionalProperties: false, required: [\"ok\"], properties: {ok: {type: \"boolean\"}}}}}} + $extra")
+          code=$(curl -sS -o /tmp/ai.json -w '%{http_code}' "$url" -H "Authorization: Bearer $key" -H "Content-Type: application/json" -d "$body")
+          echo "$name HTTP $code with model $model"
+          if [ "$code" = 200 ]; then jq -r '.choices[0].message.content' /tmp/ai.json; else
+            jq -r '.error.message // .error // .' /tmp/ai.json 2>/dev/null | head -c 600 || head -c 600 /tmp/ai.json
+            echo "::error::$name answered HTTP $code for model $model: the app falls back to its offline planner"; exit 1
           fi
 
       - name: Summary

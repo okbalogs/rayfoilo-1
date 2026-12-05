@@ -98,7 +98,7 @@ CI (`.github/workflows/supabase.yml`) runs both on every push touching `backend/
    | --- | --- | --- |
    | `SUPABASE_ACCESS_TOKEN` | secret | https://supabase.com/dashboard/account/tokens → Generate new token |
    | `SUPABASE_DB_PASSWORD` | secret | the database password from step 1 |
-   | `XAI_API_KEY` | secret | Grok key from https://console.x.ai (optional: AI falls back offline) |
+   | `XAI_API_KEY` | secret | AI key: xAI Grok (`xai-…`, https://console.x.ai) or Groq (`gsk_…`, https://console.groq.com). The backend picks the service from the key. Optional: AI falls back offline |
    | `PAYSTACK_SECRET_KEY` | secret | Paystack → Settings → API Keys (optional) |
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secrets | Google sign-in (optional, see below) |
    | `SUPABASE_PROJECT_REF` | variable | the `<ref>` in `https://<ref>.supabase.co` |

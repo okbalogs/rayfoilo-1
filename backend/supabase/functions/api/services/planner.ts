@@ -1,5 +1,5 @@
 import type { Deps } from "../context.ts";
-import { AiError, grokChat } from "./grok.ts";
+import { AiError, aiProvider, grokChat } from "./grok.ts";
 
 /** Icon keys and colours the app can render (web/src/lib/allocation.ts). Keep in sync. */
 export const ICON_KEYS = ["home", "food", "bus", "book", "data", "piggy", "sparkles", "shield", "laptop", "chart", "receipt", "megaphone", "users", "car", "leaf", "wallet", "bank", "cart", "heart", "gift", "pill", "target", "plane", "grad", "gem"] as const;
@@ -105,7 +105,7 @@ export async function planWithGrok(deps: Deps, input: PlanInput) {
   } catch {
     throw new AiError("Grok returned malformed JSON");
   }
-  return { summary: clean(parsed.summary, 400), blueprints: normalise(Array.isArray(parsed.wallets) ? parsed.wallets : []), model: deps.env.XAI_MODEL };
+  return { summary: clean(parsed.summary, 400), blueprints: normalise(Array.isArray(parsed.wallets) ? parsed.wallets : []), model: aiProvider(deps.env).model };
 }
 
 const clean = (s: unknown, max: number) => (typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "");

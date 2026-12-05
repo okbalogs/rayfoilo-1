@@ -321,7 +321,7 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
                     {ai.source === "ai" ? <Sparkles size={17} /> : <WifiOff size={17} />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold">{ai.source === "ai" ? "Designed by RF AI · Grok" : "Offline plan"}</div>
+                    <div className="text-sm font-semibold">{ai.source === "ai" ? "Designed by RF AI" : "Offline plan"}</div>
                     <p className={cn("mt-0.5 text-sm", ai.source === "ai" ? "text-white/80" : "text-ink-800/80")}>
                       {ai.source === "ai" ? ai.summary || "Built around your occupation and what you told us." : "The AI planner isn't available right now, so this plan uses RAYFOLIO's built-in blueprint for your occupation. You can still edit everything."}
                       {ai.source === "offline" && ai.reason && <span className="mt-1 block text-xs text-ink-800/60">Reason: {ai.reason}</span>}
