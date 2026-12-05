@@ -2,13 +2,28 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { uid } from "./allocation";
+import { useCloudSync } from "./sync";
+import { api, hasSession, type ServerPlan, type ServerUser, type Session, type VaultData } from "./api";
 import { convert, type Currency } from "./currency";
 import type { Detected } from "./detect";
 import type { Account, Frequency, Notice, State, TxStatus, TxType, User, Wallet } from "./types";
 
 const KEY = "rayfolio:v3";
 
-const initial: State = { user: null, plan: "Junior", accounts: [], activeId: null, notices: [], detected: [], mutedSources: [], hydrated: false };
+const initial: State = { user: null, plan: "Junior", accounts: [], activeId: null, notices: [], detected: [], mutedSources: [], billing: null, sync: { version: 0, hash: "" }, hydrated: false };
+
+/** What is synced to the server. Bank alerts (detected, mutedSources) never leave the phone. */
+export const syncedData = (s: Pick<State, "accounts" | "activeId">): VaultData => ({ accounts: s.accounts, activeId: s.activeId });
+
+/** FNV-1a over the JSON: cheap change detection for sync. */
+export function hashOf(d: VaultData) {
+  const str = JSON.stringify(d);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
+  return `${str.length}:${(h >>> 0).toString(36)}`;
+}
+
+const toUser = (u: ServerUser): User => ({ id: u.id, firstName: u.firstName, lastName: u.lastName, email: u.email, phone: u.phone });
 
 type Mutator = (s: State) => void;
 
@@ -34,6 +49,8 @@ function useStoreImpl() {
     try {
       const raw = localStorage.getItem(KEY);
       if (raw) next = { ...initial, ...(JSON.parse(raw) as State) };
+      // Profiles from before accounts existed have no session: sign in again (their data is kept and uploaded on first sign-in).
+      if (next.user && !hasSession()) next = { ...next, user: null };
     } catch {
       /* corrupted storage — start fresh */
     }
@@ -69,19 +86,54 @@ function useStoreImpl() {
 
   const actions = useMemo(
     () => ({
-      signUp(user: User) {
+      /** After sign-up / sign-in. A different person on this device starts from a clean slate. */
+      startSession(session: Session) {
         update((s) => {
-          s.user = user;
+          const sameUser = !s.user || s.user.email === session.user.email || (!s.user.id && s.sync.version === 0);
+          if (!sameUser) Object.assign(s, { ...initial, hydrated: true });
+          s.user = toUser(session.user);
+          s.billing = session.plan;
+          s.plan = session.plan.tier;
         });
       },
-      signOut() {
+      setUser(user: ServerUser) {
         update((s) => {
-          s.user = null;
+          s.user = toUser(user);
         });
       },
-      resetAll() {
+      setBilling(plan: ServerPlan) {
+        update((s) => {
+          s.billing = plan;
+          s.plan = plan.tier;
+        });
+      },
+      /** Signs out and clears this device. Data stays safe on the server. */
+      signOut(_opts: { local?: boolean } = {}) {
+        void _opts;
+        void api.signout().catch(() => {});
         localStorage.removeItem(KEY);
         setState({ ...initial, hydrated: true });
+      },
+      resetAll() {
+        void api.signout().catch(() => {});
+        localStorage.removeItem(KEY);
+        setState({ ...initial, hydrated: true });
+      },
+      /** Take the server's copy (newer, or after a conflict). */
+      applyRemote(data: VaultData, version: number) {
+        update((s) => {
+          s.accounts = (data.accounts as Account[]) ?? [];
+          s.activeId = data.activeId && s.accounts.some((a) => a.id === data.activeId) ? data.activeId : (s.accounts[0]?.id ?? null);
+          s.sync = { version, hash: hashOf(syncedData(s)) };
+        });
+      },
+      markSynced(version: number, hash: string) {
+        update((s) => {
+          s.sync = { version, hash };
+        });
+      },
+      notify(text: string, tone: Notice["tone"] = "info") {
+        update((s) => notify(s, text, tone));
       },
       createAccount(input: { name: string; kind: Account["kind"]; currency: Currency; occupation: string; budget: number; wallets: Wallet[] }) {
         const id = uid("acc");
@@ -311,11 +363,6 @@ function useStoreImpl() {
           s.notices = [];
         });
       },
-      setPlan(plan: State["plan"]) {
-        update((s) => {
-          s.plan = plan;
-        });
-      },
     }),
     [update, onActive],
   );
@@ -328,7 +375,17 @@ const Ctx = createContext<Store | null>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const store = useStoreImpl();
-  return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={store}>
+      <CloudSync />
+      {children}
+    </Ctx.Provider>
+  );
+}
+
+function CloudSync() {
+  useCloudSync();
+  return null;
 }
 
 export function useStore() {

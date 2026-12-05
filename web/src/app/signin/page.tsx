@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AuthShell } from "@/components/AuthShell";
 import { Button, Field, inputCls } from "@/components/ui";
+import { api, ApiError, type Session } from "@/lib/api";
 import { useStore } from "@/lib/store";
 
 export default function SignIn() {
@@ -14,15 +15,54 @@ export default function SignIn() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  function submit(e: React.FormEvent) {
+  const linkChecked = useRef(false);
+
+  async function finish(session: Session) {
+    const sameDevice = !state.user || state.user.email === session.user.email;
+    actions.startSession(session);
+    // Bring down this account's data before deciding where to go.
+    const vault = await api.getVault().catch(() => null);
+    if (vault?.data?.accounts?.length) {
+      actions.applyRemote(vault.data, vault.version);
+      router.push("/app");
+    } else router.push(sameDevice && state.accounts.length ? "/app" : "/onboarding");
+  }
+
+  // Arriving from the confirmation email: Supabase reads the session from the link.
+  useEffect(() => {
+    if (!state.hydrated || linkChecked.current) return;
+    linkChecked.current = true;
+    if (!/access_token|code=|error_description/.test(window.location.hash + window.location.search)) return;
+    const params = new URLSearchParams(window.location.hash.slice(1) || window.location.search);
+    const linkError = params.get("error_description");
+    if (linkError) {
+      queueMicrotask(() => setErr(linkError.includes("expired") ? "That link has expired. Log in, or sign up again to get a new one." : linkError));
+      return;
+    }
+    queueMicrotask(() => setBusy(true));
+    api
+      .sessionFromLink()
+      .then((s) => (s ? finish(s) : setBusy(false)))
+      .catch((e) => {
+        setErr(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
+        setBusy(false);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, after hydration
+  }, [state.hydrated]);
+
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!email.includes("@") || !password) return setErr("Enter your email and password.");
-    // Data lives on this device (localStorage). Restore the saved profile if it matches.
-    const known = state.accounts.length > 0;
-    const name = email.split("@")[0];
-    actions.signUp({ firstName: name.charAt(0).toUpperCase() + name.slice(1), lastName: "", email });
-    router.push(known ? "/app" : "/onboarding");
+    setErr("");
+    setBusy(true);
+    try {
+      await finish(await api.signin({ email: email.trim(), password }));
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
+      setBusy(false);
+    }
   }
 
   return (
@@ -37,9 +77,14 @@ export default function SignIn() {
         <Field label="Password">
           <input className={inputCls} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
         </Field>
+        <div className="-mt-2 text-right">
+          <Link href="/forgot-password" className="text-sm font-semibold text-ink-800 underline underline-offset-4">
+            Forgot password?
+          </Link>
+        </div>
         {err && <p className="rounded-xl bg-red-500/8 px-4 py-3 text-sm text-red-600">{err}</p>}
-        <Button size="lg" className="w-full" type="submit">
-          Log in <ArrowRight size={18} />
+        <Button size="lg" className="w-full" type="submit" disabled={busy}>
+          {busy ? "Logging in…" : "Log in"} <ArrowRight size={18} />
         </Button>
       </form>
       <div className="mt-10 rounded-2xl bg-mint-surface p-5">

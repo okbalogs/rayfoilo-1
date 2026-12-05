@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, MailCheck } from "lucide-react";
 import { useState } from "react";
 import { AuthShell } from "@/components/AuthShell";
 import { Button, Field, inputCls } from "@/components/ui";
+import { api, ApiError } from "@/lib/api";
 import { useStore } from "@/lib/store";
 
 export default function SignUp() {
@@ -13,9 +14,11 @@ export default function SignUp() {
   const router = useRouter();
   const [f, setF] = useState({ firstName: "", lastName: "", email: "", phone: "", password: "", confirm: "", agree: false });
   const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sentTo, setSentTo] = useState("");
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value });
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!f.firstName.trim() || !/^\S+@\S+\.\S+$/.test(f.email.trim())) return setErr("Add your first name and a valid email.");
     const phone = f.phone.replace(/[\s-]/g, "");
@@ -23,9 +26,36 @@ export default function SignUp() {
     if (f.password.length < 8) return setErr("Use a password of at least 8 characters.");
     if (f.password !== f.confirm) return setErr("Passwords don't match.");
     if (!f.agree) return setErr("Please accept the Terms and Privacy Policy.");
-    actions.signUp({ firstName: f.firstName.trim(), lastName: f.lastName.trim(), email: f.email.trim(), ...(phone ? { phone } : {}) });
-    router.push("/onboarding");
+    setErr("");
+    setBusy(true);
+    try {
+      const session = await api.signup({ firstName: f.firstName.trim(), lastName: f.lastName.trim(), email: f.email.trim(), password: f.password, ...(phone ? { phone } : {}) });
+      // Email confirmation is on: the link in the email finishes sign-up.
+      if (!session) return setSentTo(f.email.trim());
+      actions.startSession(session);
+      router.push("/onboarding");
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : "Something went wrong. Try again.");
+      setBusy(false);
+    }
   }
+
+  if (sentTo)
+    return (
+      <AuthShell>
+        <div className="mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-mint-surface text-ink-800">
+          <MailCheck size={26} />
+        </div>
+        <h2 className="heading text-[2.4rem] leading-none sm:text-5xl">Check your email</h2>
+        <p className="mt-3 text-fg-2">
+          We sent a confirmation link to <span className="font-semibold text-fg">{sentTo}</span>. Open it to finish creating your account, then log in.
+        </p>
+        <p className="mt-6 text-sm text-fg-2">No email after a few minutes? Check spam, or sign up again with the right address.</p>
+        <Link href="/signin" className="mt-8 inline-flex items-center gap-2 font-semibold text-ink-800 underline underline-offset-4">
+          Go to log in <ArrowRight size={16} />
+        </Link>
+      </AuthShell>
+    );
 
   return (
     <AuthShell>
@@ -62,8 +92,8 @@ export default function SignUp() {
           </span>
         </label>
         {err && <p className="rounded-xl bg-red-500/8 px-4 py-3 text-sm text-red-600">{err}</p>}
-        <Button size="lg" className="w-full" type="submit">
-          Create account & start planning <ArrowRight size={18} />
+        <Button size="lg" className="w-full" type="submit" disabled={busy}>
+          {busy ? "Creating your account…" : "Create account & start planning"} <ArrowRight size={18} />
         </Button>
       </form>
       <p className="mt-8 text-center text-sm text-fg-2">

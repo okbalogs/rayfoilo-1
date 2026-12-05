@@ -6,7 +6,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { PageHead } from "@/components/app/Shell";
 import { Card, cn } from "@/components/ui";
-import { coachReply } from "@/lib/coach";
+import { api, ApiError } from "@/lib/api";
+import { coachReply, coachSnapshot } from "@/lib/coach";
 import { useStore } from "@/lib/store";
 
 type Msg = { id: number; who: "ai" | "me"; text: string };
@@ -42,15 +43,25 @@ export default function Coach() {
     setMsgs((m) => [...m, { id: m.length, who: "me", text: t }]);
     setInput("");
     setTyping(true);
-    setTimeout(() => {
-      setMsgs((m) => [...m, { id: m.length, who: "ai", text: coachReply(t, account, first) }]);
+    const history = msgs.slice(1).map(({ who, text }) => ({ who, text }));
+    const answer = account
+      ? api
+          .aiCoach({ message: t, history, snapshot: coachSnapshot(account) })
+          .then((r) => r.reply)
+          .catch((e) =>
+            // Over the daily limit: say so. Anything else: the built-in coach answers offline.
+            e instanceof ApiError && e.code === "ai_limit" ? e.message : coachReply(t, account, first),
+          )
+      : Promise.resolve(coachReply(t, account, first));
+    void answer.then((text) => {
+      setMsgs((m) => [...m, { id: m.length, who: "ai", text }]);
       setTyping(false);
-    }, 700);
+    });
   }
 
   return (
     <div>
-      <PageHead kicker="RF · behavioural guidance engine" title="AI Coach" />
+      <PageHead kicker="RF AI · powered by Grok" title="AI Coach" />
       <Card className="flex h-[calc(100dvh-230px)] min-h-[480px] flex-col p-0">
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
           <AnimatePresence initial={false}>

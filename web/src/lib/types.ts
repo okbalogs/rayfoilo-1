@@ -1,5 +1,6 @@
 import type { Currency } from "./currency";
 import type { Detected } from "./detect";
+import type { ServerPlan } from "./api";
 import type { PlanTier } from "./plans";
 
 /*
@@ -57,7 +58,7 @@ export type Account = {
   stats: { reallocations: number; exceptions: number; overspends: number; planAdjusts: number };
 };
 
-export type User = { firstName: string; lastName: string; email: string; phone?: string };
+export type User = { id?: string; firstName: string; lastName: string; email: string; phone?: string };
 
 export type Notice = { id: string; text: string; tone: "info" | "success" | "warn" };
 
@@ -71,5 +72,9 @@ export type State = {
   detected: Detected[];
   /** Android packages the user asked us to stop reading. */
   mutedSources: string[];
+  /** The plan as the server sees it (Paystack subscription). `plan` mirrors its tier. */
+  billing: ServerPlan | null;
+  /** Cloud sync of accounts: the server version last seen and a hash of what it holds. */
+  sync: { version: number; hash: string };
   hydrated: boolean;
 };

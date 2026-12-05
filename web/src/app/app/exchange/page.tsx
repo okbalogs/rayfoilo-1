@@ -110,7 +110,7 @@ export default function Exchange() {
               {CURRENCY_CODES.filter((c) => c !== "USD").map((c) => (
                 <div key={c} className={cn("flex items-center justify-between rounded-xl bg-subtle px-3 py-2.5 text-sm")}>
                   <span><span className="text-mint-deep">{CURRENCIES[c].symbol}</span> {c}</span>
-                  <span className="tabular font-medium">{CURRENCIES[c].perUsd.toLocaleString()}</span>
+                  <span className="tabular font-medium">{rate("USD", c).toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
                 </div>
               ))}
             </div>

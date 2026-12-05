@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Bar, Button, IconTile, Logo, chipCls, cn, inputCls } from "@/components/ui";
 import { BUDGET_SUGGESTIONS, OCCUPATION_SUGGESTIONS, uid, validatePlan } from "@/lib/allocation";
 import { planWithAI, type PlanResult } from "@/lib/ai";
+import { startCheckout } from "@/lib/billing";
 import { HOME } from "@/lib/native/platform";
 import { CURRENCIES, CURRENCY_CODES, money, type Currency } from "@/lib/currency";
 import { PLANS } from "@/lib/plans";
@@ -59,8 +60,10 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
   const v = useMemo(() => validatePlan(budget, wallets), [budget, wallets]);
   const sym = CURRENCIES[currency].symbol;
 
-  function finish() {
-    actions.setPlan(tier);
+  const [paying, setPaying] = useState(false);
+  const needsPayment = tier !== "Junior" && tier !== state.plan;
+
+  async function finish() {
     actions.createAccount({
       name: name.trim() || (kind === "Business" ? "Business" : "Personal"),
       kind,
@@ -69,7 +72,15 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
       budget,
       wallets,
     });
-    router.push("/app");
+    if (!needsPayment) return router.push("/app");
+    // The account is saved; now pay for the plan on Paystack.
+    setPaying(true);
+    try {
+      await startCheckout(tier);
+    } catch (e) {
+      actions.notify(`Couldn't open Paystack (${e instanceof Error ? e.message : "unknown error"}). You can upgrade any time in Settings.`, "warn");
+      router.push("/app");
+    }
   }
 
   const stage = STAGE[step];
@@ -195,7 +206,7 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
             <Panel key="context">
               <Kicker>Optional · helps the AI</Kicker>
               <H small>Anything the AI should know?</H>
-              <p className="mt-3 max-w-xl text-fg-2">Pick what applies. Gemini uses it to shape your wallets. Skip it if you like.</p>
+              <p className="mt-3 max-w-xl text-fg-2">Pick what applies. RF AI uses it to shape your wallets. Skip it if you like.</p>
               <div className="mt-6 flex flex-wrap gap-2" role="group" aria-label="About you">
                 {CONTEXT_CHIPS.map((c) => {
                   const on = context.includes(c);
@@ -234,7 +245,7 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
                     <motion.span key={c} className="w-5 rounded-t-lg" style={{ background: c }} initial={{ height: 12 }} animate={{ height: [12, 40 + i * 10, 24 + ((i * 17) % 50)] }} transition={{ duration: 1.4, delay: i * 0.12, repeat: Infinity, repeatType: "reverse", ease: "easeInOut" }} />
                   ))}
                 </div>
-                <Kicker>Gemini is designing your wallets</Kicker>
+                <Kicker>RF AI is designing your wallets</Kicker>
                 <h2 className="heading mt-3 text-3xl sm:text-5xl">
                   {occupation} on {money(budget, currency)}
                 </h2>
@@ -250,14 +261,14 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
               <p className="mt-3 max-w-xl text-fg-2">Rename wallets and change amounts. These are plans, not cash: balances only move when you add or fund money.</p>
 
               {ai && (
-                <div className={cn("mt-5 flex gap-3 rounded-2xl p-4", ai.source === "gemini" ? "bg-ink-800 text-white" : "bg-sun/40")}>
-                  <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-full", ai.source === "gemini" ? "bg-mint text-ink-900" : "bg-white/70")}>
-                    {ai.source === "gemini" ? <Sparkles size={17} /> : <WifiOff size={17} />}
+                <div className={cn("mt-5 flex gap-3 rounded-2xl p-4", ai.source === "ai" ? "bg-ink-800 text-white" : "bg-sun/40")}>
+                  <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-full", ai.source === "ai" ? "bg-mint text-ink-900" : "bg-white/70")}>
+                    {ai.source === "ai" ? <Sparkles size={17} /> : <WifiOff size={17} />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold">{ai.source === "gemini" ? "Designed by Gemini" : "Offline plan"}</div>
-                    <p className={cn("mt-0.5 text-sm", ai.source === "gemini" ? "text-white/80" : "text-ink-800/80")}>
-                      {ai.source === "gemini" ? ai.summary || "Built around your occupation and what you told us." : "The AI planner isn't available right now, so this plan uses RAYFOLIO's built-in blueprint for your occupation. You can still edit everything."}
+                    <div className="text-sm font-semibold">{ai.source === "ai" ? "Designed by RF AI · Grok" : "Offline plan"}</div>
+                    <p className={cn("mt-0.5 text-sm", ai.source === "ai" ? "text-white/80" : "text-ink-800/80")}>
+                      {ai.source === "ai" ? ai.summary || "Built around your occupation and what you told us." : "The AI planner isn't available right now, so this plan uses RAYFOLIO's built-in blueprint for your occupation. You can still edit everything."}
                     </p>
                     {ai.source === "offline" && (
                       <button onClick={() => setStep("thinking")} className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full bg-ink-800 px-4 text-sm font-semibold text-white">
@@ -383,7 +394,7 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
             <Panel key="plan">
               <Kicker>Last step</Kicker>
               <H small>Pick your plan.</H>
-              <p className="mt-3 max-w-2xl text-fg-2">Junior is free, no card needed. You can change plans any time.</p>
+              <p className="mt-3 max-w-2xl text-fg-2">Junior is free, no card needed. Paid plans are billed monthly through Paystack; change or cancel any time.</p>
               <div className="mt-8 grid gap-2 sm:gap-3 md:grid-cols-2 xl:grid-cols-4">
                 {PLANS.map((p) => {
                   const tooSmall = budget > p.capValue;
@@ -413,8 +424,8 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
                 })}
               </div>
               <Footer>
-                <Button size="lg" variant="dark" onClick={finish} disabled={budget > (PLANS.find((p) => p.tier === tier)?.capValue ?? 0)} className="w-full sm:w-auto">
-                  Start with {tier} <ArrowRight size={18} />
+                <Button size="lg" variant="dark" onClick={finish} disabled={paying || budget > (PLANS.find((p) => p.tier === tier)?.capValue ?? 0)} className="w-full sm:w-auto">
+                  {paying ? "Opening Paystack…" : needsPayment ? `Continue to payment · ${PLANS.find((p) => p.tier === tier)?.price}` : `Start with ${tier}`} <ArrowRight size={18} />
                 </Button>
               </Footer>
             </Panel>

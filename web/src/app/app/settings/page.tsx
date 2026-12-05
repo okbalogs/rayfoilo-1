@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Check } from "lucide-react";
+import { Check, CreditCard } from "lucide-react";
 import { useState } from "react";
 import { DetectionSetup } from "@/components/app/Detection";
 import { PageHead } from "@/components/app/Shell";
 import { Button, Card, Field, cn, inputCls } from "@/components/ui";
+import { api, ApiError } from "@/lib/api";
+import { PLAN_STATUS, startCheckout } from "@/lib/billing";
 import { money } from "@/lib/currency";
-import { PLANS } from "@/lib/plans";
+import { PLANS, type PlanTier } from "@/lib/plans";
 import { useStore } from "@/lib/store";
 
 export default function Settings() {
   const { state, account: acc, actions } = useStore();
-  const router = useRouter();
   const [name, setName] = useState(acc?.name ?? "");
   if (!acc) return null;
 
@@ -61,40 +62,138 @@ export default function Settings() {
         <DetectionSetup />
       </div>
 
-      <Card className="mt-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <div className="text-sm font-medium text-fg-3">Subscription</div>
-            <div className="mt-1 heading text-2xl">You&apos;re on {state.plan}</div>
-          </div>
-          <div className="text-sm text-fg-3">Active allocation: {money(acc.wallets.reduce((a, w) => a + w.planned, 0), acc.currency)}</div>
-        </div>
-        <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {PLANS.map((p) => {
-            const on = state.plan === p.tier;
-            return (
-              <div key={p.tier} className={cn("flex flex-col rounded-[22px] border-2 p-5", on ? "border-ink-800 bg-mint" : "border-transparent bg-white ring-1 ring-ink-800/[0.06]")}>
-                <div className="heading text-2xl">{p.tier}</div>
-                <div className={cn("text-sm", on ? "text-ink-800/75" : "text-fg-2")}>{p.title}</div>
-                <div className="mt-3 heading text-3xl">{p.price}<span className={cn("text-sm font-medium", on ? "text-ink-800/70" : "text-fg-3")}> {p.per}</span></div>
-                <div className={cn("text-xs", on ? "text-ink-800/70" : "text-fg-3")}>Up to {p.cap}</div>
-                <ul className={cn("mt-4 flex-1 space-y-1.5 text-sm", on ? "text-ink-800/85" : "text-fg-2")}>
-                  {p.perks.slice(0, 3).map((k) => <li key={k} className="flex gap-2"><Check size={14} strokeWidth={3} className="mt-0.5 shrink-0" />{k}</li>)}
-                </ul>
-                <Button size="sm" className="mt-4" variant={on ? "white" : "dark"} disabled={on} onClick={() => actions.setPlan(p.tier)}>{on ? "Current plan" : `Switch to ${p.tier}`}</Button>
-              </div>
-            );
-          })}
-        </div>
-        <p className="mt-4 text-xs text-fg-3">Billing isn&apos;t connected in this build. Switching plans only changes your allocation cap locally.</p>
-      </Card>
+      <Billing />
+      <Security />
+    </div>
+  );
+}
 
-      <Card className="mt-4">
-        <div className="text-sm font-semibold text-red-700">Danger zone</div>
-        <p className="mt-2 text-sm text-fg-2">All RAYFOLIO data is stored on this device. Resetting removes every account, wallet and transaction on this device.</p>
+const errText = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong. Try again.");
+
+function Billing() {
+  const { state, account: acc, actions } = useStore();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState("");
+  if (!acc) return null;
+  const b = state.billing;
+  const paid = state.plan !== "Junior";
+  const until = b?.currentPeriodEnd ? new Date(b.currentPeriodEnd).toLocaleDateString("en-NG", { day: "numeric", month: "long", year: "numeric" }) : null;
+
+  const run = async (key: string, fn: () => Promise<void>) => {
+    setErr("");
+    setBusy(key);
+    try {
+      await fn();
+    } catch (e) {
+      setErr(errText(e));
+    }
+    setBusy(null);
+  };
+  const choose = (tier: PlanTier) =>
+    run(tier, async () => {
+      if (tier === "Junior") {
+        if (!confirm(`Stop renewing ${state.plan}? You keep it until ${until ?? "the end of the period"}, then move to Junior.`)) return;
+        actions.setBilling((await api.cancelPlan()).plan);
+      } else await startCheckout(tier);
+    });
+
+  return (
+    <Card className="mt-4">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <div className="text-sm font-medium text-fg-3">Subscription</div>
+          <div className="mt-1 heading text-2xl">You&apos;re on {state.plan}</div>
+          <div className={cn("mt-0.5 text-sm", b?.status === "attention" ? "font-semibold text-coral" : "text-fg-3")}>
+            {PLAN_STATUS[b?.status ?? "free"]}
+            {paid && until ? ` · ${b?.renews ? "next payment" : "until"} ${until}` : ""}
+          </div>
+        </div>
+        <div className="text-sm text-fg-3">Active allocation: {money(acc.wallets.reduce((a, w) => a + w.planned, 0), acc.currency)}</div>
+      </div>
+      <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+        {PLANS.map((p) => {
+          const on = state.plan === p.tier;
+          const label = on ? "Current plan" : p.tier === "Junior" ? (b?.renews ? "Move to Junior" : "Free plan") : `${paid ? "Switch" : "Upgrade"} to ${p.tier}`;
+          const disabled = on || busy !== null || (p.tier === "Junior" && !b?.renews);
+          return (
+            <div key={p.tier} className={cn("flex flex-col rounded-[22px] border-2 p-5", on ? "border-ink-800 bg-mint" : "border-transparent bg-white ring-1 ring-ink-800/[0.06]")}>
+              <div className="heading text-2xl">{p.tier}</div>
+              <div className={cn("text-sm", on ? "text-ink-800/75" : "text-fg-2")}>{p.title}</div>
+              <div className="mt-3 heading text-3xl">{p.price}<span className={cn("text-sm font-medium", on ? "text-ink-800/70" : "text-fg-3")}> {p.per}</span></div>
+              <div className={cn("text-xs", on ? "text-ink-800/70" : "text-fg-3")}>Up to {p.cap}</div>
+              <ul className={cn("mt-4 flex-1 space-y-1.5 text-sm", on ? "text-ink-800/85" : "text-fg-2")}>
+                {p.perks.slice(0, 3).map((k) => <li key={k} className="flex gap-2"><Check size={14} strokeWidth={3} className="mt-0.5 shrink-0" />{k}</li>)}
+              </ul>
+              <Button size="sm" className="mt-4" variant={on ? "white" : "dark"} disabled={disabled} onClick={() => choose(p.tier)}>
+                {busy === p.tier ? "Opening Paystack…" : label}
+              </Button>
+            </div>
+          );
+        })}
+      </div>
+      {err && <p className="mt-4 rounded-xl bg-red-500/8 px-4 py-3 text-sm text-red-600">{err}</p>}
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        {b?.canManage && (
+          <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => run("manage", async () => void (window.location.href = (await api.manageBilling()).url))}>
+            <CreditCard size={15} /> Update card
+          </Button>
+        )}
+        <p className="text-xs text-fg-3">Payments are processed securely by Paystack. Plans renew monthly until you cancel.</p>
+      </div>
+    </Card>
+  );
+}
+
+function Security() {
+  const { actions } = useStore();
+  const router = useRouter();
+  const [pw, setPw] = useState({ current: "", next: "" });
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function changePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (pw.next.length < 8) return setMsg({ ok: false, text: "Use a new password of at least 8 characters." });
+    setBusy(true);
+    try {
+      await api.changePassword(pw);
+      setPw({ current: "", next: "" });
+      setMsg({ ok: true, text: "Password changed. Other devices have been signed out." });
+    } catch (e) {
+      setMsg({ ok: false, text: errText(e) });
+    }
+    setBusy(false);
+  }
+
+  async function deleteAccount() {
+    const password = prompt("This permanently deletes your RAYFOLIO account, every account and transaction, and cancels any paid plan. Enter your password to confirm.");
+    if (!password) return;
+    try {
+      await api.deleteAccount(password);
+      actions.resetAll();
+      router.push("/signup");
+    } catch (e) {
+      alert(errText(e));
+    }
+  }
+
+  return (
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <Card>
+        <div className="text-sm font-medium text-fg-3">Password</div>
+        <form className="mt-4 space-y-4" onSubmit={changePassword}>
+          <Field label="Current password"><input className={inputCls} type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
+          <Field label="New password"><input className={inputCls} type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Field>
+          {msg && <p className={cn("rounded-xl px-4 py-3 text-sm", msg.ok ? "bg-mint-surface text-ink-800" : "bg-red-500/8 text-red-600")}>{msg.text}</p>}
+          <Button type="submit" variant="dark" disabled={busy || !pw.current}>Change password</Button>
+        </form>
+      </Card>
+      <Card>
+        <div className="text-sm font-semibold text-red-700">Account</div>
+        <p className="mt-2 text-sm text-fg-2">Your data is backed up to your RAYFOLIO account and synced across your devices. Signing out clears it from this device only.</p>
         <div className="mt-4 grid gap-2 sm:flex">
           <Button variant="outline" onClick={() => { actions.signOut(); router.push("/signin"); }}>Sign out</Button>
-          <Button variant="danger" onClick={() => { if (confirm("Erase all RAYFOLIO data on this device?")) { actions.resetAll(); router.push("/"); } }}>Reset all data</Button>
+          <Button variant="danger" onClick={deleteAccount}>Delete account</Button>
         </div>
       </Card>
     </div>

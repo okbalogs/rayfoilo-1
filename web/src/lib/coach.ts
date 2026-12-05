@@ -52,3 +52,22 @@ export function coachReply(input: string, acc: Account | undefined, firstName = 
 
   return `Here's where you stand: score **${score}/100**, ${m(acc.main)} unassigned, ${acc.wallets.length} wallets, ${acc.goals.length} goal(s). Try asking: “How do I raise my score?”, “Where did my money go?” or “What should I fund next?”`;
 }
+
+/** The compact account summary the server-side AI coach gets (no raw transactions or bank alerts). */
+export function coachSnapshot(acc: Account) {
+  const by = new Map<string, number>();
+  acc.transactions.filter((t) => t.type === "expense").forEach((t) => by.set(t.category ?? "Other", (by.get(t.category ?? "Other") ?? 0) + t.amount));
+  const cut = (s: string, n: number) => s.slice(0, n);
+  return {
+    accountName: cut(acc.name, 60),
+    currency: acc.currency,
+    occupation: cut(acc.occupation, 80),
+    budget: acc.budget,
+    mainWallet: acc.main,
+    score: disciplineScore(acc),
+    pillars: pillars(acc).map((p) => ({ label: cut(p.label, 40), value: p.value, max: p.max })),
+    wallets: acc.wallets.slice(0, 40).map((w) => ({ name: cut(w.name, 40), planned: w.planned, balance: w.balance })),
+    goals: acc.goals.slice(0, 20).map((g) => ({ name: cut(g.name, 40), target: g.target, saved: g.saved, frequency: g.frequency })),
+    spendingByCategory: [...by.entries()].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([category, amount]) => ({ category: cut(category, 40), amount })),
+  };
+}

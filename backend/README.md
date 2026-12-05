@@ -1,0 +1,134 @@
+# RAYFOLIO backend (Supabase)
+
+Everything the website and Android app need from a server runs on [Supabase](https://supabase.com):
+
+| Piece | What it does | Where |
+| --- | --- | --- |
+| **Auth** | Sign-up with email confirmation, log-in, password change and reset | Supabase Auth (`config.jsonc` → `auth`) |
+| **Database** | Profiles, the synced vault (accounts, wallets, transactions), subscriptions, payments, AI usage | `supabase/migrations/` |
+| **Row Level Security** | Each user reads only their own rows; writes go through checked RPCs | same migration |
+| **`api` Edge Function** | Profile + plan, Grok AI (planner and coach), Paystack billing and webhook, exchange rates, account deletion | `supabase/functions/api/` (Deno + Hono) |
+
+Bank alerts detected on the phone never leave it. Only accounts and the active account are synced.
+
+## Layout
+
+```
+supabase/
+  config.jsonc                  local stack + auth settings, function config
+  migrations/20261205120000_init.sql
+  tests/database.sql            RLS / RPC assertions (psql, rolled back)
+  functions/api/
+    index.ts                    entry: Deno.serve(app.fetch)
+    app.ts                      Hono app, CORS, error shape, routes under /api
+    env.ts                      environment (zod)
+    store.ts                    data access interface
+    supabase_store.ts           ...its Supabase implementation (service role)
+    lib/                        auth middleware, errors, validation, crypto
+    routes/                     me, ai, billing, fx
+    services/                   grok, planner, coach, paystack, billing, entitlements, plans
+    test/                       Deno tests on an in-memory store
+```
+
+## Data model
+
+- **`profiles`**: name and phone; created by a trigger from sign-up metadata. Users can update only `first_name`, `last_name`, `phone`.
+- **`vaults`**: one JSON document per user with a `version`. The app writes it with `rpc('save_vault', { base_version, new_data })`, a compare-and-swap: a stale version returns the server copy instead of overwriting another device's changes. Capped at 2 MB and 50 accounts.
+- **`subscriptions`, `payments`, `webhook_events`, `ai_usage`**: server-only. RLS is on with no policies, so only the Edge Function (service role) can touch them.
+
+## API (Edge Function `api`)
+
+Base URL: `https://<project-ref>.supabase.co/functions/v1/api`. Signed-in routes take `Authorization: Bearer <access token>`.
+
+| Route | |
+| --- | --- |
+| `GET /health` | liveness |
+| `GET /v1/me` · `PATCH /v1/me` | profile and current plan · update name/phone |
+| `DELETE /v1/me` | `{ password }`: cancels any Paystack subscription, then deletes the user (data cascades) |
+| `POST /v1/ai/plan` | Grok allocation plan for onboarding (daily limit per user) |
+| `POST /v1/ai/coach` | Grok money coach chat (daily limit by plan) |
+| `GET /v1/billing/plans` | prices |
+| `POST /v1/billing/checkout` | `{ tier, callbackUrl? }` → Paystack checkout URL |
+| `POST /v1/billing/verify` | `{ reference }` after Paystack redirects back |
+| `POST /v1/billing/cancel` · `GET /v1/billing/manage` | stop renewal · Paystack card management link |
+| `POST /v1/billing/webhook` | Paystack events (signature checked with HMAC-SHA512) |
+| `GET /v1/fx` | USD exchange rates (cached) |
+
+The function has `verify_jwt = false` so the Paystack webhook and public routes can reach it. Every signed-in route checks the token itself.
+
+## Run it locally
+
+Needs the [Supabase CLI](https://supabase.com/docs/guides/local-development) and Docker.
+
+```bash
+cd backend
+supabase start                       # Postgres, Auth, Studio, Inbucket (emails) on :54321–54324
+supabase functions serve api --env-file supabase/functions/.env
+```
+
+`supabase start` prints the API URL and the publishable (anon) key. Put them in `web/.env.local` (see `web/.env.example`). Confirmation and reset emails show up in Inbucket at http://127.0.0.1:54324.
+
+`supabase/functions/.env` is ignored by git. Example contents:
+
+```
+XAI_API_KEY=xai-...
+PAYSTACK_SECRET_KEY=sk_test_...
+APP_URL=http://localhost:3000
+```
+
+Without `XAI_API_KEY` the AI routes answer `503` and the app falls back to its offline planner and coach. Without `PAYSTACK_SECRET_KEY` billing routes answer `503`.
+
+## Tests
+
+```bash
+cd supabase/functions/api && deno task check && deno task test     # function, no services needed
+supabase db start && psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/database.sql
+```
+
+CI (`.github/workflows/supabase.yml`) runs both on every push touching `backend/`.
+
+## Deploy (from GitHub, no local setup)
+
+`.github/workflows/supabase-deploy.yml` does the whole deploy on GitHub: migrations, function secrets, the `api` function and Auth's redirect URLs.
+
+1. Create a project at https://supabase.com/dashboard (note the database password).
+2. In the GitHub repo, open **Settings → Secrets and variables → Actions** and add:
+
+   | Name | Kind | Value |
+   | --- | --- | --- |
+   | `SUPABASE_ACCESS_TOKEN` | secret | https://supabase.com/dashboard/account/tokens → Generate new token |
+   | `SUPABASE_DB_PASSWORD` | secret | the database password from step 1 |
+   | `XAI_API_KEY` | secret | Grok key from https://console.x.ai (optional: AI falls back offline) |
+   | `PAYSTACK_SECRET_KEY` | secret | Paystack → Settings → API Keys (optional) |
+   | `SUPABASE_PROJECT_REF` | variable | the `<ref>` in `https://<ref>.supabase.co` |
+   | `SITE_URL` | variable | where the website is hosted, e.g. `https://rayfolio.example` |
+
+3. Run **Actions → Deploy Supabase backend → Run workflow** (or push a change under `backend/supabase`). The run summary shows:
+   - the Paystack webhook URL to paste into Paystack → Settings → API Keys & Webhooks,
+   - the `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` values to add as repository variables for the website and APK builds.
+4. Re-run **Web & Android** so the APK is built against your project.
+
+Optional function secrets you can add later with the CLI or the dashboard (Edge Functions → Secrets): `XAI_MODEL` (default `grok-4-1-fast-non-reasoning`), `CORS_ORIGINS`, `PAYSTACK_PLAN_SENIOR` / `_MANAGER` / `_PARTNER` (otherwise plans named "RAYFOLIO Senior/Manager/Partner" are found or created). Keep **Confirm email** on and set up custom SMTP (Authentication → Emails) before real traffic: Supabase's built-in mailer sends only a few emails an hour.
+
+### Deploy from a terminal instead
+
+```bash
+cd backend
+supabase link --project-ref <ref>
+supabase db push --remote
+supabase secrets set XAI_API_KEY=... PAYSTACK_SECRET_KEY=... APP_URL=https://your-site.example
+supabase functions deploy api --use-api
+```
+
+Then set Site URL and the redirect URLs `<site>/signin` and `<site>/reset-password` in Authentication → URL Configuration.
+
+## Plans
+
+| Tier | Price / month | AI plans / day | Coach messages / day |
+| --- | --- | --- | --- |
+| Junior | free | 10 | 20 |
+| Senior | ₦3,000 | 30 | 200 |
+| Manager | ₦5,000 | 60 | 500 |
+| Partner | ₦10,000 | 100 | 1,000 |
+
+Limits live in `services/plans.ts`. A failed renewal keeps the paid tier for a 3-day grace period.

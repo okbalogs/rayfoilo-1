@@ -2,13 +2,13 @@ import type { NextConfig } from "next";
 
 /*
  * Two build targets:
- *   npm run build         the web app + API (Gemini planner), deployed to a Node host
+ *   npm run build         the website, deployed to any Node or static host
  *   npm run build:mobile  a static export in out/ that Capacitor wraps as the Android app
  *
  * Static export cannot run Cache Components, image optimisation or POST route
  * handlers, so the mobile build turns those off and leaves out every `route.ts`
- * (pageExtensions only allows .tsx). The app then calls the deployed server
- * for /api/plan via NEXT_PUBLIC_API_BASE.
+ * (pageExtensions only allows .tsx). Both builds talk to Supabase directly
+ * (NEXT_PUBLIC_SUPABASE_URL), so nothing needs a server of its own.
  */
 const mobile = process.env.CAPACITOR_BUILD === "1";
 

@@ -96,7 +96,7 @@ export function generatePlan(budget: number, occupation: string, makeId: (prefix
   return planFromBlueprints(budget, archetypeFor(occupation)?.wallets ?? DEFAULT, makeId);
 }
 
-/** Turn percentage blueprints (offline archetypes or Gemini's answer) into wallets whose amounts sum exactly to the budget. */
+/** Turn percentage blueprints (offline archetypes or the AI's answer) into wallets whose amounts sum exactly to the budget. */
 export function planFromBlueprints(budget: number, bp: Blueprint[], makeId: (prefix: string) => string = uid): Wallet[] {
   const amounts = split(budget, bp.map((b) => Math.max(1, b.pct)));
   return bp.map((b, i) => {

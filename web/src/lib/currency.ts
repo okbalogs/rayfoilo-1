@@ -12,9 +12,16 @@ export const CURRENCIES = {
 export type Currency = keyof typeof CURRENCIES;
 export const CURRENCY_CODES = Object.keys(CURRENCIES) as Currency[];
 
+/** Units per USD. Starts from the built-in table; replaced by live rates from the server when available. */
+const perUsd: Record<Currency, number> = Object.fromEntries(CURRENCY_CODES.map((c) => [c, CURRENCIES[c].perUsd])) as Record<Currency, number>;
+
+export function applyRates(rates: Record<string, number>) {
+  for (const c of CURRENCY_CODES) if (typeof rates[c] === "number" && rates[c] > 0) perUsd[c] = rates[c];
+}
+
 /** How many units of `to` one unit of `from` buys (mid-market, zero spread). */
 export function rate(from: Currency, to: Currency) {
-  return CURRENCIES[to].perUsd / CURRENCIES[from].perUsd;
+  return perUsd[to] / perUsd[from];
 }
 
 export function convert(amount: number, from: Currency, to: Currency) {

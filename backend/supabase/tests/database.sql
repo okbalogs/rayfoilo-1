@@ -1,0 +1,108 @@
+-- Database tests: profiles trigger, RLS, the vault compare-and-swap, server-only tables.
+-- Run against a database with the migrations applied (see backend/README.md):
+--   psql "$DB_URL" -v ON_ERROR_STOP=1 -f supabase/tests/database.sql
+-- Everything runs in one transaction and is rolled back.
+\set ON_ERROR_STOP on
+begin;
+
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('11111111-1111-4111-8111-111111111111', 'ada@example.com', '{"first_name":"Ada","last_name":"Obi","phone":"0803 123 4567"}'),
+  ('22222222-2222-4222-8222-222222222222', 'bola@example.com', '{"first_name":"Bola","phone":"12345"}');
+
+do $$ begin
+  assert (select first_name from public.profiles where id = '11111111-1111-4111-8111-111111111111') = 'Ada', 'profile created from metadata';
+  assert (select phone from public.profiles where id = '11111111-1111-4111-8111-111111111111') = '08031234567', 'phone normalised';
+  assert (select phone from public.profiles where id = '22222222-2222-4222-8222-222222222222') is null, 'invalid phone dropped';
+end $$;
+
+-- ---- signed in as Ada
+set local role authenticated;
+set local request.jwt.claim.sub = '11111111-1111-4111-8111-111111111111';
+set local request.jwt.claims = '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated"}';
+
+do $$
+declare r jsonb;
+begin
+  r := public.save_vault(0, '{"accounts":[{"id":"a1","name":"Personal"}],"activeId":"a1"}');
+  assert (r ->> 'ok')::boolean and (r ->> 'version')::int = 1, 'first write creates version 1: ' || r;
+
+  r := public.save_vault(0, '{"accounts":[],"activeId":null}');
+  assert not (r ->> 'ok')::boolean, 'stale write is refused';
+  assert (r ->> 'version')::int = 1 and r -> 'data' -> 'accounts' -> 0 ->> 'name' = 'Personal', 'conflict returns the current copy';
+
+  r := public.save_vault(1, '{"accounts":[{"id":"a1","name":"Family"}],"activeId":"a1"}');
+  assert (r ->> 'version')::int = 2, 'next write is version 2';
+  assert (select data -> 'accounts' -> 0 ->> 'name' from public.vaults) = 'Family', 'reads own vault';
+
+  begin
+    r := public.save_vault(2, '{"nope":true}');
+    assert false, 'invalid data must fail';
+  exception when invalid_parameter_value then null;
+  end;
+
+  assert (select count(*) from public.profiles) = 1, 'sees only own profile';
+  update public.profiles set first_name = 'Adaeze' where id = '11111111-1111-4111-8111-111111111111';
+  assert (select first_name from public.profiles) = 'Adaeze', 'can edit own name';
+
+  begin
+    update public.profiles set created_at = now() - interval '1 year';
+    assert false, 'non-editable column';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.vaults (user_id, data) values ('11111111-1111-4111-8111-111111111111', '{}');
+    assert false, 'direct vault writes are blocked';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.subscriptions;
+    assert false, 'subscriptions are server-only';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.take_ai_quota('11111111-1111-4111-8111-111111111111', 'coach');
+    assert false, 'quota function is server-only';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- ---- signed in as Bola: nothing of Ada's
+set local request.jwt.claim.sub = '22222222-2222-4222-8222-222222222222';
+set local request.jwt.claims = '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+do $$ begin
+  assert (select count(*) from public.vaults) = 0, 'cannot read other vaults';
+  update public.profiles set first_name = 'Hacked' where id = '11111111-1111-4111-8111-111111111111';
+  assert (select count(*) from public.profiles where first_name = 'Hacked') = 0, 'cannot edit other profiles';
+end $$;
+
+-- ---- anonymous
+reset role;
+set local role anon;
+set local request.jwt.claim.sub = '';
+set local request.jwt.claims = '{"role":"anon"}';
+do $$ begin
+  assert (select count(*) from public.profiles) = 0, 'anon sees no profiles';
+  begin
+    perform public.save_vault(0, '{"accounts":[],"activeId":null}');
+    assert false, 'anon cannot sync';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- ---- service role (the Edge Function)
+reset role;
+set local role service_role;
+do $$ begin
+  assert public.take_ai_quota('11111111-1111-4111-8111-111111111111', 'coach') = 1, 'quota starts at 1';
+  assert public.take_ai_quota('11111111-1111-4111-8111-111111111111', 'coach') = 2, 'quota counts up';
+end $$;
+
+-- ---- deleting a user removes their data
+reset role;
+delete from auth.users where id = '11111111-1111-4111-8111-111111111111';
+do $$ begin
+  assert (select count(*) from public.vaults) = 0 and (select count(*) from public.profiles where id = '11111111-1111-4111-8111-111111111111') = 0, 'cascade delete';
+end $$;
+
+rollback;
+\echo 'database tests passed'

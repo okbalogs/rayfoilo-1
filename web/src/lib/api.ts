@@ -1,0 +1,162 @@
+import type { AuthError } from "@supabase/supabase-js";
+import type { Blueprint } from "./allocation";
+import type { PlanTier } from "./plans";
+import { AUTH_STORAGE_KEY, siteUrl, supabase, SUPABASE_KEY, SUPABASE_URL } from "./supabase";
+
+/*
+ * Everything the app asks of the backend (backend/supabase):
+ *  - Supabase Auth: sign-up, sign-in, password change and reset.
+ *  - The database, through Row Level Security: the synced vault.
+ *  - The `api` Edge Function: profile + plan, Grok, Paystack, exchange rates, account deletion.
+ */
+export type ServerUser = { id: string; email: string; firstName: string; lastName: string; phone?: string };
+export type ServerPlan = { tier: PlanTier; status: "free" | "active" | "non-renewing" | "attention" | "cancelled"; renews: boolean; currentPeriodEnd: string | null; canManage: boolean };
+export type Session = { user: ServerUser; plan: ServerPlan };
+export type VaultData = { accounts: unknown[]; activeId: string | null; [k: string]: unknown };
+export type Vault = { version: number; data: VaultData | null; updatedAt: string | null };
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+    public code: string,
+    public extra: Record<string, unknown> = {},
+  ) {
+    super(message);
+  }
+  get field() {
+    return typeof this.extra.field === "string" ? this.extra.field : undefined;
+  }
+  /** No answer at all: offline, server down, timeout. */
+  get offline() {
+    return this.status === 0;
+  }
+}
+
+/** True if this device holds a Supabase session (read synchronously). */
+export const hasSession = () => typeof localStorage !== "undefined" && !!localStorage.getItem(AUTH_STORAGE_KEY);
+
+const OFFLINE = () => new ApiError("Can't reach RAYFOLIO. Check your connection.", 0, "offline");
+
+function authError(e: AuthError): ApiError {
+  const code = e.code ?? "";
+  if (e.status === 0 || /fetch|network/i.test(e.message)) return OFFLINE();
+  if (code === "invalid_credentials") return new ApiError("That email and password don't match.", 401, "invalid_credentials");
+  if (code === "email_not_confirmed") return new ApiError("Confirm your email first: open the link we sent you.", 401, "email_not_confirmed");
+  if (code === "user_already_exists" || code === "email_exists") return new ApiError("An account with this email already exists. Log in instead.", 409, "email_taken", { field: "email" });
+  if (code === "weak_password") return new ApiError(e.message || "Choose a stronger password.", 400, "weak_password", { field: "password" });
+  if (code.startsWith("over_") || e.status === 429) return new ApiError("Too many attempts. Try again in a few minutes.", 429, "rate_limited");
+  return new ApiError(e.message || "Something went wrong. Try again.", e.status ?? 400, code || "auth_error");
+}
+
+async function accessToken() {
+  const { data } = await supabase.auth.getSession();
+  return data.session?.access_token ?? null;
+}
+
+/** Calls the `api` Edge Function. */
+async function fn<T>(method: string, path: string, opts: { body?: unknown; auth?: boolean; timeoutMs?: number } = {}): Promise<T> {
+  const token = opts.auth === false ? null : await accessToken();
+  if (opts.auth !== false && !token) throw new ApiError("Sign in to continue.", 401, "unauthenticated");
+  let res: Response;
+  try {
+    res = await fetch(`${SUPABASE_URL}/functions/v1/api${path}`, {
+      method,
+      headers: { apikey: SUPABASE_KEY, ...(opts.body !== undefined && { "content-type": "application/json" }), ...(token && { authorization: `Bearer ${token}` }) },
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 20_000),
+    });
+  } catch (e) {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ApiError("The server took too long to answer.", 0, "timeout");
+    throw OFFLINE();
+  }
+  if (res.status === 204) return undefined as T;
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const { code = "error", message = `Request failed (${res.status})`, ...extra } = json?.error ?? {};
+    throw new ApiError(message, res.status, code, extra);
+  }
+  return json as T;
+}
+
+export const api = {
+  /** Returns null when Supabase wants the email confirmed first. */
+  async signup(b: { firstName: string; lastName: string; email: string; phone?: string; password: string }): Promise<Session | null> {
+    const { data, error } = await supabase.auth.signUp({
+      email: b.email,
+      password: b.password,
+      options: { data: { first_name: b.firstName, last_name: b.lastName, phone: b.phone ?? "" }, emailRedirectTo: `${siteUrl()}/signin` },
+    });
+    if (error) throw authError(error);
+    // With confirmations on, an existing email comes back as a user with no identities.
+    if (data.user && data.user.identities?.length === 0) throw new ApiError("An account with this email already exists. Log in instead.", 409, "email_taken", { field: "email" });
+    if (!data.session) return null;
+    return api.me();
+  },
+  async signin(b: { email: string; password: string }): Promise<Session> {
+    const { error } = await supabase.auth.signInWithPassword(b);
+    if (error) throw authError(error);
+    return api.me();
+  },
+  /** After an email link signed the user in on this page. */
+  async sessionFromLink(): Promise<Session | null> {
+    const { data } = await supabase.auth.getSession();
+    return data.session ? api.me() : null;
+  },
+  async signout() {
+    await supabase.auth.signOut({ scope: "local" });
+  },
+  me: () => fn<Session>("GET", "/v1/me"),
+  updateMe: (b: Partial<Pick<ServerUser, "firstName" | "lastName" | "phone">>) => fn<{ user: ServerUser }>("PATCH", "/v1/me", { body: b }),
+  /** Checks the current password, sets the new one and signs out other devices. */
+  async changePassword(b: { current: string; next: string }) {
+    const { data } = await supabase.auth.getUser();
+    const email = data.user?.email;
+    if (!email) throw new ApiError("Sign in to continue.", 401, "unauthenticated");
+    const check = await supabase.auth.signInWithPassword({ email, password: b.current });
+    if (check.error) throw check.error.code === "invalid_credentials" ? new ApiError("Your current password is not right.", 400, "wrong_password", { field: "current" }) : authError(check.error);
+    const { error } = await supabase.auth.updateUser({ password: b.next });
+    if (error) throw authError(error);
+    await supabase.auth.signOut({ scope: "others" });
+  },
+  async requestPasswordReset(email: string) {
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${siteUrl()}/reset-password` });
+    if (error) throw authError(error);
+  },
+  async setNewPassword(password: string) {
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) throw authError(error);
+  },
+  deleteAccount: (password: string) => fn<void>("DELETE", "/v1/me", { body: { password } }),
+
+  async getVault(): Promise<Vault> {
+    if (!(await accessToken())) throw new ApiError("Sign in to continue.", 401, "unauthenticated");
+    const { data, error } = await supabase.from("vaults").select("version,data,updated_at").maybeSingle();
+    if (error) throw error.message?.match(/fetch|network/i) ? OFFLINE() : new ApiError(error.message, 500, error.code || "db_error");
+    return data ? { version: data.version, data: data.data as VaultData, updatedAt: data.updated_at } : { version: 0, data: null, updatedAt: null };
+  },
+  /** Compare-and-swap write; a stale baseVersion throws 409 version_conflict with the current copy. */
+  async putVault(baseVersion: number, data: VaultData): Promise<{ version: number }> {
+    if (!(await accessToken())) throw new ApiError("Sign in to continue.", 401, "unauthenticated");
+    const { data: r, error } = await supabase.rpc("save_vault", { base_version: baseVersion, new_data: data });
+    if (error) {
+      if (error.message?.match(/fetch|network/i)) throw OFFLINE();
+      if (error.code === "28000" || error.code === "42501") throw new ApiError("Your session has ended. Sign in again.", 401, "session_expired");
+      throw new ApiError(error.message, 400, error.code || "db_error");
+    }
+    const res = r as { ok: boolean; version: number; data?: VaultData; updatedAt?: string };
+    if (!res.ok) throw new ApiError("Your data changed on another device.", 409, "version_conflict", { version: res.version, data: res.data ?? null });
+    return { version: res.version };
+  },
+
+  aiPlan: (b: { budget: number; currency: string; occupation: string; context?: string[]; notes?: string }) =>
+    fn<{ summary: string; blueprints: Blueprint[]; model: string }>("POST", "/v1/ai/plan", { body: b, timeoutMs: 30_000 }),
+  aiCoach: (b: { message: string; history: { who: "me" | "ai"; text: string }[]; snapshot: unknown }) => fn<{ reply: string; remaining: number }>("POST", "/v1/ai/coach", { body: b, timeoutMs: 30_000 }),
+
+  checkout: (tier: PlanTier, callbackUrl?: string) => fn<{ authorizationUrl: string; reference: string }>("POST", "/v1/billing/checkout", { body: { tier, callbackUrl } }),
+  verifyPayment: (reference: string) => fn<{ status: string; tier?: PlanTier }>("POST", "/v1/billing/verify", { body: { reference }, auth: false }),
+  cancelPlan: () => fn<{ plan: ServerPlan }>("POST", "/v1/billing/cancel"),
+  manageBilling: () => fn<{ url: string }>("GET", "/v1/billing/manage"),
+
+  fx: () => fn<{ base: "USD"; rates: Record<string, number>; source: string }>("GET", "/v1/fx", { auth: false, timeoutMs: 8000 }),
+};

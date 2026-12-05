@@ -1,0 +1,48 @@
+name: Supabase backend
+
+# Checks the Supabase backend in backend/supabase:
+# - the `api` Edge Function: type-check + unit tests (Deno)
+# - the database: migrations apply cleanly, then RLS / RPC assertions in tests/database.sql
+#
+# Deploying is manual (see backend/README.md): `supabase db push` and `supabase functions deploy api`.
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["backend/**", ".github/workflows/supabase.yml"]
+  pull_request:
+    paths: ["backend/**", ".github/workflows/supabase.yml"]
+  workflow_dispatch:
+
+jobs:
+  function:
+    name: Edge Function (deno check + test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend/supabase/functions/api
+    steps:
+      - uses: actions/checkout@v5
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno task check
+      - run: deno task test
+
+  database:
+    name: Database (migrations + RLS tests)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Start the local database and apply migrations
+        run: supabase db start
+      - name: Lint the schema
+        run: supabase db lint --level error
+      - name: RLS and RPC tests
+        run: psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -f supabase/tests/database.sql
