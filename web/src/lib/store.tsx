@@ -259,6 +259,16 @@ function useStoreImpl() {
           pushTx(acc, { type: "move", amount, label: `${f.name} → ${t.name}`, walletId: fromId, toWalletId: toId });
         });
       },
+      /** Send money from a wallet back to the Main Wallet. */
+      unfund(walletId: string, amount: number) {
+        onActive((acc) => {
+          const w = acc.wallets.find((x) => x.id === walletId);
+          if (!w || amount <= 0 || amount > w.balance) return;
+          w.balance -= amount;
+          acc.main += amount;
+          pushTx(acc, { type: "move", amount, label: `${w.name} → Main Wallet`, walletId });
+        });
+      },
       addWallet(w: Omit<Wallet, "id" | "balance" | "subwallets">) {
         onActive((acc) => {
           acc.wallets.push({ ...w, id: uid("w"), balance: 0, subwallets: [] });

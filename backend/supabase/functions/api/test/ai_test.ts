@@ -23,8 +23,18 @@ const snapshot = {
   spendingByCategory: [{ category: "Food", amount: 42000 }],
 };
 
+const coachAnswer = {
+  reply: "Your **Food** wallet is ₦2,000 over. Tap Apply to move ₦2,000 from Savings.",
+  actions: [
+    { type: "move", name: "", from: "Savings", to: "Food", amount: 2000, icon: "wallet", frequency: "Monthly" },
+    { type: "create_wallet", name: "  Laptop   fund ", from: "", to: "", amount: 15000.4, icon: "laptop", frequency: "Monthly" },
+    { type: "move", name: "", from: "Food", to: "food", amount: 10, icon: "wallet", frequency: "Monthly" },
+    { type: "create_goal", name: "Rent", from: "", to: "", amount: -5, icon: "wallet", frequency: "Yearly" },
+  ],
+};
+
 Deno.test("Grok AI", async (s) => {
-  const t = setup({}, xai((b) => (b.messages.some((m) => m.content.includes("monthly budget") || m.content.startsWith("Monthly budget")) ? JSON.stringify(plan) : "Your **Food** wallet is ₦2,000 over. Make a trade-off from Savings.")));
+  const t = setup({}, xai((b) => (b.messages.some((m) => m.content.includes("monthly budget") || m.content.startsWith("Monthly budget")) ? JSON.stringify(plan) : JSON.stringify(coachAnswer))));
 
   await s.step("plan: calls Grok with a strict JSON schema and cleans the answer", async () => {
     const { token } = t.addUser("tola@example.com");
@@ -84,6 +94,12 @@ Deno.test("Grok AI", async (s) => {
     assertEquals(r.status, 200, JSON.stringify(r.json));
     assertMatch(r.json.reply, /Food/);
     assertEquals(r.json.remaining, 19);
+    // Actions are cleaned: at most 3, no self-moves, no negative amounts, names tidied.
+    assertEquals(r.json.actions, [
+      { type: "move", from: "Savings", to: "Food", amount: 2000 },
+      { type: "create_wallet", name: "Laptop fund", amount: 15000, icon: "laptop" },
+    ]);
+    assertEquals((t.calls.at(-1)!.body as { response_format: { json_schema: { name: string } } }).response_format.json_schema.name, "coach_reply");
     const sent = t.calls.at(-1)!.body as { messages: { role: string; content: string }[] };
     assertMatch(sent.messages[1].content, /"budget":150000/);
     assertEquals(sent.messages.at(-1)!.content, "I overspent, help");

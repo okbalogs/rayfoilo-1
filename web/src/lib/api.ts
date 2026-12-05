@@ -199,7 +199,7 @@ export const api = {
 
   aiPlan: (b: import("./ai").PlanRequest) =>
     fn<{ summary: string; blueprints: Blueprint[]; model: string }>("POST", "/v1/ai/plan", { body: b, timeoutMs: 30_000 }),
-  aiCoach: (b: { message: string; history: { who: "me" | "ai"; text: string }[]; snapshot: unknown }) => fn<{ reply: string; remaining: number }>("POST", "/v1/ai/coach", { body: b, timeoutMs: 30_000 }),
+  aiCoach: (b: { message: string; history: { who: "me" | "ai"; text: string }[]; snapshot: unknown }) => fn<{ reply: string; actions?: import("./coachActions").CoachAction[]; remaining: number }>("POST", "/v1/ai/coach", { body: b, timeoutMs: 30_000 }),
 
   checkout: (tier: PlanTier, callbackUrl?: string) => fn<{ authorizationUrl: string; reference: string }>("POST", "/v1/billing/checkout", { body: { tier, callbackUrl } }),
   verifyPayment: (reference: string) => fn<{ status: string; tier?: PlanTier }>("POST", "/v1/billing/verify", { body: { reference }, auth: false }),

@@ -1,18 +1,20 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, Check, Sparkles, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { PageHead } from "@/components/app/Shell";
 import { Card, cn } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { coachReply, coachSnapshot } from "@/lib/coach";
+import { check, type CoachAction } from "@/lib/coachActions";
 import { useStore } from "@/lib/store";
 
-type Msg = { id: number; who: "ai" | "me"; text: string };
+type Suggestion = { action: CoachAction; status: "pending" | "applied" | "dismissed" };
+type Msg = { id: number; who: "ai" | "me"; text: string; actions?: Suggestion[] };
 
-const PROMPTS = ["How do I raise my score?", "What should I fund next?", "Where did my money go?", "I overspent, help", "How are my goals?"];
+const PROMPTS = ["How do I raise my score?", "What should I fund next?", "Set up a wallet for my rent", "Where did my money go?", "I overspent, help", "How are my goals?"];
 
 /** Renders **bold** segments without injecting HTML. */
 function Rich({ text }: { text: string }) {
@@ -26,7 +28,7 @@ function Rich({ text }: { text: string }) {
 }
 
 export default function Coach() {
-  const { state, account } = useStore();
+  const { state, account, actions: store } = useStore();
   const first = state.user?.firstName || "there";
   const [msgs, setMsgs] = useState<Msg[]>(() => [{ id: 0, who: "ai", text: coachReply("hello", account, first) }]);
   const [input, setInput] = useState("");
@@ -43,33 +45,85 @@ export default function Coach() {
     setMsgs((m) => [...m, { id: m.length, who: "me", text: t }]);
     setInput("");
     setTyping(true);
-    const history = msgs.slice(1).map(({ who, text }) => ({ who, text }));
+    // Tell the coach which of its suggestions were applied or dismissed.
+    const history = msgs.slice(1).map(({ who, text, actions }) => {
+      const notes = (actions ?? []).filter((x) => x.status !== "pending").map((x) => `${x.status === "applied" ? "Applied" : "Dismissed"}: ${account ? check(x.action, account).label : x.action.type}`);
+      return { who, text: notes.length ? `${text}\n[${notes.join("; ")}]`.slice(0, 1500) : text };
+    });
     const answer = account
       ? api
           .aiCoach({ message: t, history, snapshot: coachSnapshot(account) })
-          .then((r) => r.reply)
-          .catch((e) =>
+          .then((r) => ({ text: r.reply, actions: (r.actions ?? []).map((action) => ({ action, status: "pending" as const })) }))
+          .catch((e) => ({
             // Over the daily limit: say so. Anything else: the built-in coach answers offline.
-            e instanceof ApiError && e.code === "ai_limit" ? e.message : coachReply(t, account, first),
-          )
-      : Promise.resolve(coachReply(t, account, first));
-    void answer.then((text) => {
-      setMsgs((m) => [...m, { id: m.length, who: "ai", text }]);
+            text: e instanceof ApiError && e.code === "ai_limit" ? e.message : coachReply(t, account, first),
+            actions: [] as Suggestion[],
+          }))
+      : Promise.resolve({ text: coachReply(t, account, first), actions: [] as Suggestion[] });
+    void answer.then(({ text, actions }) => {
+      setMsgs((m) => [...m, { id: m.length, who: "ai", text, actions }]);
       setTyping(false);
     });
   }
 
+  function decide(msgId: number, index: number, apply: boolean) {
+    const msg = msgs.find((m) => m.id === msgId);
+    const sug = msg?.actions?.[index];
+    if (!sug || sug.status !== "pending" || !account) return;
+    if (apply) {
+      const c = check(sug.action, account);
+      if (!c.run) return;
+      c.run(store);
+      store.notify(`${c.label}${c.detail ? ` (${c.detail})` : ""}: done.`, "success");
+    }
+    setMsgs((m) => m.map((x) => (x.id === msgId ? { ...x, actions: x.actions?.map((a, i) => (i === index ? { ...a, status: apply ? "applied" : "dismissed" } : a)) } : x)));
+  }
+
   return (
     <div>
-      <PageHead kicker="RF AI · powered by Grok" title="AI Coach" />
+      <PageHead kicker="RF AI" title="AI Coach" />
       <Card className="flex h-[calc(100dvh-230px)] min-h-[480px] flex-col p-0">
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
           <AnimatePresence initial={false}>
             {msgs.map((m) => (
               <motion.div key={m.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className={cn("flex gap-3", m.who === "me" && "justify-end")}>
                 {m.who === "ai" && <Image src="/brand/rayfolio-mark.png" alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-[9px]" />}
-                <div className={cn("max-w-[78%] rounded-3xl px-5 py-3 text-[15px] leading-relaxed", m.who === "ai" ? "rounded-tl-md bg-subtle" : "rounded-tr-md bg-ink-800 text-white")}>
-                  <Rich text={m.text} />
+                <div className={cn("max-w-[78%]", m.who === "me" && "contents")}>
+                  <div className={cn("rounded-3xl px-5 py-3 text-[15px] leading-relaxed", m.who === "ai" ? "rounded-tl-md bg-subtle" : "max-w-[78%] rounded-tr-md bg-ink-800 text-white")}>
+                    <Rich text={m.text} />
+                  </div>
+                  {account && !!m.actions?.length && (
+                    <div className="mt-2 space-y-2">
+                      {m.actions.map((sug, i) => {
+                        const c = check(sug.action, account);
+                        return (
+                          <div key={i} className="rounded-2xl border border-ink-800/10 bg-white p-3.5">
+                            <div className="flex items-start gap-3">
+                              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-mint-surface text-ink-800">
+                                {sug.status === "applied" ? <Check size={15} strokeWidth={3} /> : <Sparkles size={15} />}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-semibold">{c.label}</div>
+                                {c.detail && <div className="text-sm text-fg-2">{c.detail}</div>}
+                                {sug.status === "pending" && c.error && <div className="mt-1 text-xs text-red-600">{c.error}</div>}
+                                {sug.status !== "pending" && <div className="mt-1 text-xs font-semibold text-fg-3">{sug.status === "applied" ? "Applied" : "Dismissed"}</div>}
+                              </div>
+                            </div>
+                            {sug.status === "pending" && (
+                              <div className="mt-3 flex flex-wrap gap-2 pl-11">
+                                <button onClick={() => decide(m.id, i, true)} disabled={!c.run} className="h-9 rounded-full bg-ink-800 px-4 text-sm font-semibold text-white transition disabled:opacity-40">
+                                  Apply
+                                </button>
+                                <button onClick={() => decide(m.id, i, false)} className="inline-flex h-9 items-center gap-1 rounded-full px-3 text-sm font-semibold text-fg-2 hover:bg-ink-800/5">
+                                  <X size={14} /> Dismiss
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </motion.div>
             ))}

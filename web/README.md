@@ -39,7 +39,7 @@ Onboarding asks for the monthly budget, occupation and, optionally, a few facts 
 
 - **Planner:** the API asks Grok for 3–7 wallets with percentages, sub-wallets and a reason for each. The client turns the percentages into amounts that sum exactly to the budget.
 - **Extra accounts:** "New account" first asks what the account is for (Personal or Business, and a name). The planner gets that, the occupation, facts and notes saved with the first account, and the user's other accounts and their wallets, so a business account gets business wallets and nothing is duplicated.
-- **Coach:** the RF coach (`/app/coach`) sends a compact summary of the active account (score, wallets, goals, spending by category) and gets a reply from Grok.
+- **Coach:** the RF coach (`/app/coach`) sends a compact summary of the active account (score, wallets, goals, spending by category) and gets a reply from Grok. It can also suggest changes from the conversation: create a wallet, move money (between wallets, or to and from the Main Wallet), change a wallet's planned amount, or create a goal. Each suggestion shows as a card with **Apply** / **Dismiss**; nothing changes until the user taps Apply, and `src/lib/coachActions.ts` checks names and balances first.
 - **Fallbacks:** if the API or Grok is unavailable, the built-in occupation blueprints and the offline coach answer instead, so nothing dead-ends. Daily limits depend on the plan.
 
 Code: `src/lib/ai.ts` (planner + fallback), `src/lib/coach.ts` (offline coach + snapshot). Prompts and schemas live in `backend/supabase/functions/api/services`.

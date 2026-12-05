@@ -83,6 +83,6 @@ export const ai = new Hono<AppEnv>()
     const { store } = c.var.deps;
     const [{ tier }, profile] = await Promise.all([planOf(store, c.var.user.id), store.getProfile(c.var.user.id)]);
     const q = await quota(store, c.var.user.id, "coach", AI_LIMITS[tier].coach);
-    const reply = await coachWithGrok(c.var.deps, { ...input, firstName: profile?.firstName || "there" }).catch(aiFailure);
-    return c.json({ reply, remaining: Math.max(0, q.limit - q.used) });
+    const { reply, actions } = await coachWithGrok(c.var.deps, { ...input, firstName: profile?.firstName || "there" }).catch(aiFailure);
+    return c.json({ reply, actions, remaining: Math.max(0, q.limit - q.used) });
   });
