@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+/*
+ * RAYFOLIO design tokens. Brand colours carried over unchanged from
+ * rayfolio_complete_project/rayfolio-theme.css.
+ *
+ * Direction: flat colour, no glows, gradients or textures. Mint is used as a
+ * solid surface; deep green is the ink. Heavy condensed display type does the
+ * expressive work; everything else stays quiet.
+ */
+@theme {
+  --color-ink-950: #021410;
+  --color-ink-900: #041814;
+  --color-ink-800: #072b24;
+  --color-ink-700: #0e3b32;
+  --color-ink-600: #175145;
+  --color-ink-500: #22695b;
+
+  --color-mint: #00e599;
+  --color-mint-light: #33ebae;
+  --color-mint-dark: #00b87a;
+  --color-mint-deep: #008a5c;
+  --color-mint-surface: #e6faf2;
+  --color-mint-muted: #f0fdf8;
+
+  --color-teal: #00a3a6;
+  --color-teal-light: #26b7ba;
+  --color-teal-dark: #007f82;
+  --color-teal-surface: #e6f6f6;
+
+  --color-paper: #f4fbf7;
+  --color-subtle: #ebf5f0;
+  --color-line: #d5efe3;
+  --color-divider: #e0ece6;
+
+  --color-fg: #072b24;
+  --color-fg-2: #486861;
+  --color-fg-3: #6d8f87;
+  --color-fg-dim: #a3ccc1;
+
+  --color-sun: #ffd23f;
+  --color-coral: #ff7a59;
+  --color-sky: #7cc6ff;
+
+  --font-display: var(--font-archivo), ui-sans-serif, system-ui;
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui;
+
+  --animate-marquee: marquee 38s linear infinite;
+
+  @keyframes marquee {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+}
+
+@layer base {
+  html { -webkit-tap-highlight-color: transparent; }
+  body {
+    @apply bg-paper font-sans text-fg antialiased;
+  }
+  ::selection { background: var(--color-mint); color: var(--color-ink-900); }
+  :focus-visible { outline: 2px solid var(--color-ink-800); outline-offset: 2px; border-radius: 6px; }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  input[type="number"] { -moz-appearance: textfield; }
+  /* iOS zooms into inputs under 16px; keep form text at 16px on touch screens. */
+  @media (pointer: coarse) {
+    input, select, textarea { font-size: max(16px, 1em); }
+  }
+}
+
+/* Heavy condensed display face (Archivo, width axis). */
+@utility display {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-stretch: 68%;
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+  line-height: 0.88;
+}
+/* Display weight without uppercase, for numbers and UI headings. */
+@utility heading {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-stretch: 82%;
+  letter-spacing: -0.015em;
+}
+@utility label {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-fg-3);
+}
+@utility tabular { font-variant-numeric: tabular-nums; }
+
+.scrollbar-none { scrollbar-width: none; }
+.scrollbar-none::-webkit-scrollbar { display: none; }
+
+/*
+ * Safe areas (notch, status bar, gesture bar). In the Android app Capacitor's SystemBars
+ * plugin injects --safe-area-inset-* (older WebViews report env() as 0); browsers use env().
+ */
+:root {
+  --sat: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+  --sab: max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --sal: max(var(--safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
+  --sar: max(var(--safe-area-inset-right, 0px), env(safe-area-inset-right, 0px));
+}
+.pt-safe { padding-top: var(--sat); }
+.pb-safe { padding-bottom: var(--sab); }
+body { padding-left: var(--sal); padding-right: var(--sar); }
+
+/* In the installed app: feel native, not like a web page. */
+html.native { overscroll-behavior: none; }
+html.native body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+html.native :is(input, textarea, [contenteditable]) { -webkit-user-select: text; user-select: text; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

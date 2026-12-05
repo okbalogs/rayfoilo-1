@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
+        <item name="colorPrimary">@color/rayfolio_ink</item>
+        <item name="colorPrimaryDark">@color/rayfolio_ink</item>
+        <item name="colorAccent">@color/rayfolio_mint</item>
+    </style>
+
+    <!-- The app itself: light (the web UI is light), paper behind the WebView so there is no flash. -->
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:background">@null</item>
+        <item name="android:windowBackground">@color/rayfolio_paper</item>
+    </style>
+
+    <!-- Launch / splash: the RAYFOLIO glyph on ink. Android 12+ uses the system splash API,
+         older versions show @drawable/splash. The JS side hides it once the first screen is ready. -->
+    <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/rayfolio_ink</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <item name="windowSplashScreenAnimationDuration">300</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+        <item name="android:background">@drawable/splash</item>
+    </style>
+</resources>

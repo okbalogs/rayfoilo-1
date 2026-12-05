@@ -1,0 +1,338 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { uid } from "./allocation";
+import { convert, type Currency } from "./currency";
+import type { Detected } from "./detect";
+import type { Account, Frequency, Notice, State, TxStatus, TxType, User, Wallet } from "./types";
+
+const KEY = "rayfolio:v3";
+
+const initial: State = { user: null, plan: "Junior", accounts: [], activeId: null, notices: [], detected: [], mutedSources: [], hydrated: false };
+
+type Mutator = (s: State) => void;
+
+function pushTx(acc: Account, t: { type: TxType; amount: number; label: string; walletId?: string; toWalletId?: string; status?: TxStatus; category?: string }) {
+  acc.seq += 1;
+  acc.transactions.unshift({ id: uid("t"), seq: acc.seq, status: "Completed", ...t });
+}
+
+function notify(s: State, text: string, tone: Notice["tone"] = "info") {
+  s.notices.unshift({ id: uid("n"), text, tone });
+  s.notices = s.notices.slice(0, 20);
+}
+
+function active(s: State) {
+  return s.accounts.find((a) => a.id === s.activeId);
+}
+
+function useStoreImpl() {
+  const [state, setState] = useState<State>(initial);
+
+  useEffect(() => {
+    let next = initial;
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) next = { ...initial, ...(JSON.parse(raw) as State) };
+    } catch {
+      /* corrupted storage — start fresh */
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time hydration from localStorage
+    setState({ ...next, hydrated: true });
+  }, []);
+
+  useEffect(() => {
+    // Only persist once hydrated, otherwise the empty initial state would
+    // overwrite saved data before it has been read.
+    if (!state.hydrated) return;
+    const { hydrated: _h, ...persist } = state;
+    void _h;
+    localStorage.setItem(KEY, JSON.stringify(persist));
+  }, [state]);
+
+  const update = useCallback((fn: Mutator) => {
+    setState((prev) => {
+      const draft = structuredClone(prev);
+      fn(draft);
+      return draft;
+    });
+  }, []);
+
+  const onActive = useCallback(
+    (fn: (acc: Account, s: State) => void) =>
+      update((s) => {
+        const acc = active(s);
+        if (acc) fn(acc, s);
+      }),
+    [update],
+  );
+
+  const actions = useMemo(
+    () => ({
+      signUp(user: User) {
+        update((s) => {
+          s.user = user;
+        });
+      },
+      signOut() {
+        update((s) => {
+          s.user = null;
+        });
+      },
+      resetAll() {
+        localStorage.removeItem(KEY);
+        setState({ ...initial, hydrated: true });
+      },
+      createAccount(input: { name: string; kind: Account["kind"]; currency: Currency; occupation: string; budget: number; wallets: Wallet[] }) {
+        const id = uid("acc");
+        update((s) => {
+          s.accounts.push({
+            id,
+            ...input,
+            main: 0,
+            goals: [],
+            transactions: [],
+            seq: 0,
+            stats: { reallocations: 0, exceptions: 0, overspends: 0, planAdjusts: 0 },
+          });
+          s.activeId = id;
+          notify(s, `${input.name} is live with ${input.wallets.length} wallets. Deposit funds to start.`, "success");
+        });
+        return id;
+      },
+      switchAccount(id: string) {
+        update((s) => {
+          s.activeId = id;
+        });
+      },
+      renameAccount(id: string, name: string) {
+        update((s) => {
+          const a = s.accounts.find((x) => x.id === id);
+          if (a) a.name = name;
+        });
+      },
+      removeAccount(id: string) {
+        update((s) => {
+          s.accounts = s.accounts.filter((a) => a.id !== id);
+          if (s.activeId === id) s.activeId = s.accounts[0]?.id ?? null;
+        });
+      },
+      deposit(amount: number, label = "Deposit to Main Wallet") {
+        onActive((acc) => {
+          acc.main += amount;
+          pushTx(acc, { type: "inflow", amount, label, category: "Income" });
+        });
+      },
+      /** Fund a wallet (and optionally a sub-wallet) from the Main Wallet. */
+      fund(walletId: string, amount: number, subId?: string) {
+        onActive((acc, s) => {
+          const w = acc.wallets.find((x) => x.id === walletId);
+          if (!w || amount <= 0 || amount > acc.main) return;
+          acc.main -= amount;
+          w.balance += amount;
+          const sub = subId ? w.subwallets.find((x) => x.id === subId) : undefined;
+          if (sub) sub.balance += amount;
+          pushTx(acc, { type: "fund", amount, label: `Funded ${w.name}${sub ? ` · ${sub.name}` : ""}`, walletId });
+          if (w.balance >= w.planned && w.planned > 0) notify(s, `${w.name} is fully funded. That's a job well given.`, "success");
+        });
+      },
+      /** Auto-fund every wallet toward its plan from available Main Wallet cash. */
+      fundAll() {
+        onActive((acc, s) => {
+          let moved = 0;
+          for (const w of acc.wallets) {
+            const need = Math.max(0, w.planned - w.balance);
+            const amt = Math.min(need, acc.main);
+            if (amt <= 0) continue;
+            acc.main -= amt;
+            w.balance += amt;
+            moved += amt;
+            pushTx(acc, { type: "fund", amount: amt, label: `Funded ${w.name}`, walletId: w.id });
+          }
+          if (moved) notify(s, `Distributed funds across your wallets.`, "success");
+        });
+      },
+      /** Record spending. Returns the overspend amount (0 if within limit). */
+      spend(walletId: string, amount: number, label: string, subId?: string) {
+        let over = 0;
+        onActive((acc) => {
+          const w = acc.wallets.find((x) => x.id === walletId);
+          if (!w) return;
+          const before = w.balance;
+          w.balance -= amount;
+          const sub = subId ? w.subwallets.find((x) => x.id === subId) : undefined;
+          if (sub) sub.balance -= amount;
+          over = before >= amount ? 0 : amount - Math.max(0, before);
+          pushTx(acc, { type: "expense", amount, label: label || `Spent from ${w.name}`, walletId, category: sub?.name ?? w.name, status: over ? "Overspend" : "Completed" });
+        });
+        return over;
+      },
+      resolveOverspend(walletId: string, amount: number, mode: "exception" | "reallocate" | "adjust" | "keep", fromId?: string) {
+        onActive((acc, s) => {
+          const w = acc.wallets.find((x) => x.id === walletId);
+          if (!w) return;
+          const last = acc.transactions.find((t) => t.walletId === walletId && t.status === "Overspend");
+          if (mode === "exception") {
+            acc.stats.exceptions += 1;
+            if (last) last.status = "Exception";
+            notify(s, `Logged as a one-off exception. Life happens.`, "info");
+          } else if (mode === "reallocate" && fromId) {
+            const f = acc.wallets.find((x) => x.id === fromId);
+            if (!f) return;
+            const amt = Math.min(amount, Math.max(0, f.balance));
+            f.balance -= amt;
+            w.balance += amt;
+            acc.stats.reallocations += 1;
+            if (last) last.status = "Completed";
+            pushTx(acc, { type: "move", amount: amt, label: `Trade-off: ${f.name} → ${w.name}`, walletId: f.id, toWalletId: w.id });
+            notify(s, `Conscious trade-off made. Discipline score rewarded.`, "success");
+          } else if (mode === "adjust") {
+            w.planned += amount;
+            acc.stats.planAdjusts += 1;
+            if (last) last.status = "Completed";
+            notify(s, `${w.name} plan increased.`, "info");
+          } else {
+            acc.stats.overspends += 1;
+          }
+        });
+      },
+      move(fromId: string, toId: string, amount: number) {
+        onActive((acc) => {
+          const f = acc.wallets.find((x) => x.id === fromId);
+          const t = acc.wallets.find((x) => x.id === toId);
+          if (!f || !t || amount <= 0 || amount > f.balance) return;
+          f.balance -= amount;
+          t.balance += amount;
+          acc.stats.reallocations += 1;
+          pushTx(acc, { type: "move", amount, label: `${f.name} → ${t.name}`, walletId: fromId, toWalletId: toId });
+        });
+      },
+      addWallet(w: Omit<Wallet, "id" | "balance" | "subwallets">) {
+        onActive((acc) => {
+          acc.wallets.push({ ...w, id: uid("w"), balance: 0, subwallets: [] });
+        });
+      },
+      updateWallet(id: string, patch: Partial<Pick<Wallet, "name" | "planned" | "icon">>) {
+        onActive((acc) => {
+          const w = acc.wallets.find((x) => x.id === id);
+          if (w) Object.assign(w, patch);
+        });
+      },
+      deleteWallet(id: string) {
+        onActive((acc) => {
+          const w = acc.wallets.find((x) => x.id === id);
+          if (!w) return;
+          acc.main += Math.max(0, w.balance);
+          acc.wallets = acc.wallets.filter((x) => x.id !== id);
+        });
+      },
+      addSubwallet(walletId: string, name: string, planned: number) {
+        onActive((acc) => {
+          acc.wallets.find((x) => x.id === walletId)?.subwallets.push({ id: uid("s"), name, planned, balance: 0 });
+        });
+      },
+      addGoal(g: { name: string; icon: string; target: number; frequency: Frequency }) {
+        onActive((acc) => {
+          acc.goals.push({ ...g, id: uid("g"), saved: 0 });
+        });
+      },
+      contribute(goalId: string, amount: number, fromWalletId?: string) {
+        onActive((acc, s) => {
+          const g = acc.goals.find((x) => x.id === goalId);
+          if (!g || amount <= 0) return;
+          if (fromWalletId) {
+            const w = acc.wallets.find((x) => x.id === fromWalletId);
+            if (!w || w.balance < amount) return;
+            w.balance -= amount;
+          } else {
+            if (acc.main < amount) return;
+            acc.main -= amount;
+          }
+          g.saved += amount;
+          pushTx(acc, { type: "goal", amount, label: `Saved toward ${g.name}`, walletId: fromWalletId });
+          if (g.saved >= g.target) notify(s, `🎯 ${g.name} reached! Celebrate, then set the next one.`, "success");
+        });
+      },
+      deleteGoal(id: string) {
+        onActive((acc) => {
+          const g = acc.goals.find((x) => x.id === id);
+          if (g) acc.main += g.saved;
+          acc.goals = acc.goals.filter((x) => x.id !== id);
+        });
+      },
+      exchange(fromId: string, toId: string, amount: number) {
+        update((s) => {
+          const f = s.accounts.find((a) => a.id === fromId);
+          const t = s.accounts.find((a) => a.id === toId);
+          if (!f || !t || f.id === t.id || amount <= 0 || amount > f.main) return;
+          const received = Math.round(convert(amount, f.currency, t.currency) * 100) / 100;
+          f.main -= amount;
+          t.main += received;
+          pushTx(f, { type: "exchange", amount, label: `Exchange to ${t.name} (${t.currency})` });
+          pushTx(t, { type: "exchange", amount: received, label: `Exchange from ${f.name} (${f.currency})` });
+          notify(s, `Exchanged into ${t.name}.`, "success");
+        });
+      },
+      deleteTx(id: string) {
+        onActive((acc) => {
+          acc.transactions = acc.transactions.filter((t) => t.id !== id);
+        });
+      },
+      /** Queue detected bank alerts (de-duplicated against what is already waiting). */
+      addDetected(items: Detected[]) {
+        if (!items.length) return;
+        update((s) => {
+          const have = new Set(s.detected.map((d) => d.id));
+          const fresh = items.filter((d) => !have.has(d.id) && !s.mutedSources.includes(d.pkg));
+          if (!fresh.length) return;
+          s.detected = [...fresh, ...s.detected].slice(0, 100);
+          notify(s, fresh.length === 1 ? `Detected ${fresh[0].direction === "debit" ? "a payment" : "money in"} from ${fresh[0].source}. Confirm it to keep your wallets accurate.` : `Detected ${fresh.length} transactions from your bank alerts.`, "info");
+        });
+      },
+      /** Remove a detection once it is recorded or dismissed. */
+      dropDetected(id: string) {
+        update((s) => {
+          s.detected = s.detected.filter((d) => d.id !== id);
+        });
+      },
+      muteSource(pkg: string) {
+        update((s) => {
+          if (!s.mutedSources.includes(pkg)) s.mutedSources.push(pkg);
+          s.detected = s.detected.filter((d) => d.pkg !== pkg);
+        });
+      },
+      unmuteSource(pkg: string) {
+        update((s) => {
+          s.mutedSources = s.mutedSources.filter((p) => p !== pkg);
+        });
+      },
+      dismissNotices() {
+        update((s) => {
+          s.notices = [];
+        });
+      },
+      setPlan(plan: State["plan"]) {
+        update((s) => {
+          s.plan = plan;
+        });
+      },
+    }),
+    [update, onActive],
+  );
+
+  return { state, account: active(state), actions };
+}
+
+type Store = ReturnType<typeof useStoreImpl>;
+const Ctx = createContext<Store | null>(null);
+
+export function StoreProvider({ children }: { children: React.ReactNode }) {
+  const store = useStoreImpl();
+  return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
+}
+
+export function useStore() {
+  const s = useContext(Ctx);
+  if (!s) throw new Error("useStore must be used inside <StoreProvider>");
+  return s;
+}

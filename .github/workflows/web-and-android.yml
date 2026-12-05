@@ -1,0 +1,131 @@
+name: Web & Android
+
+# Lints, tests and builds the Next.js app, then builds the Capacitor Android APK.
+# - Every push / PR touching web/: debug APK uploaded as a workflow artifact.
+# - Tags like v1.2.0: a release APK (signed when the keystore secrets below are set)
+#   attached to a GitHub Release.
+#
+# Optional repository settings:
+#   Variables:  API_BASE                  deployed web app the APK calls for /api/plan (AI onboarding)
+#   Secrets:    ANDROID_KEYSTORE_BASE64   base64 of your upload keystore (.jks)
+#               ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    tags: ["v*"]
+    paths: ["web/**", ".github/workflows/web-and-android.yml"]
+  pull_request:
+    paths: ["web/**", ".github/workflows/web-and-android.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: web
+
+jobs:
+  web:
+    name: Lint, test & build web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      # Route/layout types (LayoutProps, PageProps) live in .next/ and are not committed.
+      - run: npx next typegen
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  android:
+    name: Build Android APK
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # only used on tags, to publish the release
+    env:
+      NEXT_PUBLIC_API_BASE: ${{ vars.API_BASE }}
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('0.0.{0}', github.run_number) }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24 # the Capacitor CLI needs Node 24+
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Install Android SDK packages
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null
+          "$SDKMANAGER" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - run: npm ci
+      - name: Static export + Capacitor sync
+        run: npm run cap:sync
+
+      - name: Native unit tests
+        working-directory: web/android
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Build debug APK
+        working-directory: web/android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rayfolio-debug-${{ env.VERSION_NAME }}
+          path: web/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Build release APK
+        if: startsWith(github.ref, 'refs/tags/v')
+        working-directory: web/android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/upload.jks"
+          else
+            echo "::warning::No keystore secrets set; the release APK will be unsigned."
+          fi
+          ./gradlew assembleRelease --no-daemon
+          mkdir -p "$RUNNER_TEMP/dist"
+          # Android only installs signed APKs: label an unsigned build so nobody downloads it by mistake.
+          suffix=$([ -n "$KEYSTORE_B64" ] && echo "" || echo "-unsigned")
+          cp app/build/outputs/apk/release/*.apk "$RUNNER_TEMP/dist/rayfolio-${VERSION_NAME}${suffix}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/dist/rayfolio-${VERSION_NAME}-debug.apk"
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The release may already exist if it was drafted on github.com (which also creates the tag).
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/*.apk --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/dist/*.apk --repo "$GITHUB_REPOSITORY" --title "RAYFOLIO $GITHUB_REF_NAME" --generate-notes
+          fi

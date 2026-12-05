@@ -1,0 +1,54 @@
+import { money } from "./currency";
+import { disciplineScore, pillars } from "./score";
+import type { Account } from "./types";
+
+/*
+ * Built-in behavioural guidance engine — runs fully offline, the same role the
+ * original server's fallback played when no AI key was configured.
+ */
+export function coachReply(input: string, acc: Account | undefined, firstName = "there"): string {
+  if (!acc) return "Create an account first and I'll coach you on it.";
+  const q = input.toLowerCase();
+  const cur = acc.currency;
+  const m = (n: number) => money(n, cur);
+  const score = disciplineScore(acc);
+  const weakest = [...pillars(acc)].sort((a, b) => a.value / a.max - b.value / b.max)[0];
+  const over = acc.wallets.filter((w) => w.balance < 0);
+  const unfunded = acc.wallets.filter((w) => w.balance < w.planned);
+  const spent = acc.transactions.filter((t) => t.type === "expense").reduce((a, t) => a + t.amount, 0);
+
+  if (/score|discipline|grade/.test(q))
+    return `Your Financial Discipline Score is **${score}/100**. Your biggest lever right now is **${weakest.label}** (${weakest.value}/${weakest.max}): ${weakest.hint} Remember: the score measures habits, not how much money you have.`;
+
+  if (/overspen|over budget|over plan|broke/.test(q) || (over.length && /help|fix/.test(q)))
+    return over.length
+      ? `${over.map((w) => `**${w.name}** is ${m(-w.balance)} over`).join(", ")}. No judgement. Pick one: log it as an exception, make a conscious trade-off from a wallet with room, or raise the plan if it was underestimated. Trade-offs earn the most discipline points.`
+      : "Nothing is over plan right now. Quiet is good: silence is also a feature.";
+
+  if (/fund|deposit|main wallet|allocate|job/.test(q))
+    return acc.main > 0
+      ? `You have **${m(acc.main)}** sitting unassigned in your Main Wallet. ${unfunded.length ? `${unfunded.length} wallet(s) still need ${m(unfunded.reduce((a, w) => a + (w.planned - Math.max(0, w.balance)), 0))} to hit plan. Use “Fund to plan” to give that cash a job in one tap.` : "All wallets are at plan. Consider a goal contribution."}`
+      : `Your Main Wallet is empty. When money lands, deposit it and immediately split it across your wallets. Money without a job tends to wander.`;
+
+  if (/save|goal|emergency|target/.test(q)) {
+    const g = acc.goals[0];
+    return g
+      ? `**${g.name}** is at ${m(g.saved)} of ${m(g.target)} (${Math.round((g.saved / g.target) * 100)}%). Contributing on a ${g.frequency.toLowerCase()} rhythm beats big irregular deposits. Small, boring, consistent wins.`
+      : "You don't have a goal yet. Start with an emergency fund of 3× your essential monthly spend: it's the goal that protects every other goal.";
+  }
+
+  if (/spend|where|categor/.test(q)) {
+    const by = new Map<string, number>();
+    acc.transactions.filter((t) => t.type === "expense").forEach((t) => by.set(t.category ?? "Other", (by.get(t.category ?? "Other") ?? 0) + t.amount));
+    const top = [...by.entries()].sort((a, b) => b[1] - a[1])[0];
+    return spent ? `You've recorded **${m(spent)}** in spending. The biggest category is **${top[0]}** at ${m(top[1])}. Is that the job you meant to give that money?` : "No spending logged yet. Record expenses against a wallet and I'll show you patterns.";
+  }
+
+  if (/move|realloc|transfer|trade/.test(q))
+    return "Moving money between wallets is a **conscious trade-off**, not a failure. Open Wallets → Move, pick the wallet giving up money and the one receiving it. RAYFOLIO rewards intentional moves over silent overspending.";
+
+  if (/^(hi|hello|hey)\b/.test(q))
+    return `Hey ${firstName}! I'm your RAYFOLIO coach for **${acc.name}**. Ask me about your score, overspending, funding wallets, goals or where your money went.`;
+
+  return `Here's where you stand: score **${score}/100**, ${m(acc.main)} unassigned, ${acc.wallets.length} wallets, ${acc.goals.length} goal(s). Try asking: “How do I raise my score?”, “Where did my money go?” or “What should I fund next?”`;
+}
