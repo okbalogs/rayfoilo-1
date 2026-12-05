@@ -17,6 +17,7 @@ name: Deploy Supabase backend
 #               PAYSTACK_SECRET_KEY     Paystack secret key (sk_test_… or sk_live_…). Optional
 #   Variables:  SUPABASE_PROJECT_REF    the project ref (Project Settings → General, or the <ref> in <ref>.supabase.co)
 #               SITE_URL                the deployed website, e.g. https://rayfolio.example
+#               XAI_MODEL               optional Grok model override (default grok-4-1-fast-non-reasoning)
 
 on:
   workflow_dispatch:
@@ -83,8 +84,10 @@ jobs:
         env:
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
           PAYSTACK_SECRET_KEY: ${{ secrets.PAYSTACK_SECRET_KEY }}
+          XAI_MODEL: ${{ vars.XAI_MODEL }}
         run: |
           f=$(mktemp)
+          [ -n "$XAI_MODEL" ] && echo "XAI_MODEL=$XAI_MODEL" >> "$f"
           [ -n "$XAI_API_KEY" ] && echo "XAI_API_KEY=$XAI_API_KEY" >> "$f"
           [ -n "$PAYSTACK_SECRET_KEY" ] && echo "PAYSTACK_SECRET_KEY=$PAYSTACK_SECRET_KEY" >> "$f"
           [ -n "$SITE" ] && echo "APP_URL=$SITE" >> "$f"
@@ -104,6 +107,25 @@ jobs:
             -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
             -d "$body" -o /dev/null
           echo "Auth Site URL set to $site"
+
+      - name: Check Grok (same request shape as the planner)
+        if: steps.cfg.outputs.ready == 'true'
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          XAI_MODEL: ${{ vars.XAI_MODEL || 'grok-4-1-fast-non-reasoning' }}
+        run: |
+          if [ -z "$XAI_API_KEY" ]; then echo "::warning::XAI_API_KEY is not set: the AI planner and coach use their offline fallbacks"; exit 0; fi
+          body=$(jq -n --arg m "$XAI_MODEL" '{model: $m, max_tokens: 200, temperature: 0,
+            messages: [{role: "user", content: "Reply with a JSON object with ok set to true."}],
+            response_format: {type: "json_schema", json_schema: {name: "probe", strict: true,
+              schema: {type: "object", additionalProperties: false, required: ["ok"], properties: {ok: {type: "boolean"}}}}}}')
+          code=$(curl -sS -o /tmp/grok.json -w '%{http_code}' https://api.x.ai/v1/chat/completions \
+            -H "Authorization: Bearer $XAI_API_KEY" -H "Content-Type: application/json" -d "$body")
+          echo "Grok HTTP $code with model $XAI_MODEL"
+          if [ "$code" = 200 ]; then jq -r '.choices[0].message.content' /tmp/grok.json; else
+            jq -r '.error // .code // .' /tmp/grok.json 2>/dev/null | head -c 600 || head -c 600 /tmp/grok.json
+            echo "::error::Grok answered HTTP $code for model $XAI_MODEL: the app falls back to its offline planner"; exit 1
+          fi
 
       - name: Summary
         if: steps.cfg.outputs.ready == 'true'
