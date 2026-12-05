@@ -20,6 +20,20 @@ const PlanReq = z.object({
   occupation: str(80).min(1),
   context: z.array(str(80)).max(12).optional(),
   notes: str(500).optional(),
+  account: z.object({ name: str(60), kind: z.enum(["Personal", "Business"]) }).optional(),
+  otherAccounts: z
+    .array(
+      z.object({
+        name: str(60),
+        kind: z.enum(["Personal", "Business"]),
+        occupation: str(80),
+        currency: z.string().regex(/^[A-Z]{3}$/),
+        budget: money,
+        wallets: z.array(str(40)).max(12),
+      }),
+    )
+    .max(8)
+    .optional(),
 });
 
 const CoachReq = z.object({

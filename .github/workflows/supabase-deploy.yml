@@ -15,6 +15,8 @@ name: Deploy Supabase backend
 #               SUPABASE_DB_PASSWORD    the database password chosen when creating the project
 #               XAI_API_KEY             Grok (https://console.x.ai). Optional: AI falls back offline without it
 #               PAYSTACK_SECRET_KEY     Paystack secret key (sk_test_… or sk_live_…). Optional
+#               GOOGLE_CLIENT_ID,       Google sign-in (OAuth "Web application" client from Google Cloud).
+#               GOOGLE_CLIENT_SECRET    Optional: the Google button stays hidden without them
 #   Variables:  SUPABASE_PROJECT_REF    the project ref (Project Settings → General, or the <ref> in <ref>.supabase.co)
 #               SITE_URL                the deployed website, e.g. https://rayfolio.example
 #               XAI_MODEL               optional Grok model override (default grok-4-1-fast-non-reasoning)
@@ -98,15 +100,23 @@ jobs:
         if: steps.cfg.outputs.ready == 'true'
         run: supabase functions deploy api --project-ref "$REF" --use-api --yes
 
-      - name: Auth URLs (Site URL + redirects)
+      - name: Auth settings (Site URL, redirects, Google)
         if: steps.cfg.outputs.ready == 'true' && env.SITE != ''
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           site="$SITE"
-          body=$(jq -n --arg s "$site" '{site_url: $s, uri_allow_list: ([$s + "/signin", $s + "/reset-password"] | join(",")), mailer_autoconfirm: false, password_min_length: 8}')
+          body=$(jq -n --arg s "$site" --arg gid "$GOOGLE_CLIENT_ID" --arg gsec "$GOOGLE_CLIENT_SECRET" '
+            {site_url: $s,
+             uri_allow_list: ([$s + "/signin", $s + "/reset-password", "com.rayfolio.app://login-callback"] | join(",")),
+             mailer_autoconfirm: false, password_min_length: 8}
+            + (if ($gid != "" and $gsec != "") then {external_google_enabled: true, external_google_client_id: $gid, external_google_secret: $gsec} else {} end)')
           curl -fsS -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
             -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
             -d "$body" -o /dev/null
           echo "Auth Site URL set to $site"
+          if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then echo "Google sign-in enabled"; else echo "Google sign-in not configured (add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET secrets)"; fi
 
       - name: Check Grok (same request shape as the planner)
         if: steps.cfg.outputs.ready == 'true'
@@ -115,6 +125,14 @@ jobs:
           XAI_MODEL: ${{ vars.XAI_MODEL || 'grok-4-1-fast-non-reasoning' }}
         run: |
           if [ -z "$XAI_API_KEY" ]; then echo "::warning::XAI_API_KEY is not set: the AI planner and coach use their offline fallbacks"; exit 0; fi
+          # Hints only (never prints the key): common mix-ups.
+          case "$XAI_API_KEY" in
+            gsk_*) echo "::error::XAI_API_KEY looks like a Groq key (starts with gsk_). RAYFOLIO uses xAI's Grok: create a key at https://console.x.ai (it starts with xai-)." ;;
+            sk-*)  echo "::error::XAI_API_KEY looks like an OpenAI-style key (starts with sk-). Create an xAI key at https://console.x.ai (it starts with xai-)." ;;
+            xai-*) ;;
+            *)     echo "::warning::XAI_API_KEY does not start with xai-, which xAI keys normally do." ;;
+          esac
+          [ "$XAI_API_KEY" = "$(printf '%s' "$XAI_API_KEY" | tr -d '[:space:]')" ] || echo "::error::XAI_API_KEY contains spaces or line breaks: paste it again without them."
           body=$(jq -n --arg m "$XAI_MODEL" '{model: $m, max_tokens: 200, temperature: 0,
             messages: [{role: "user", content: "Reply with a JSON object with ok set to true."}],
             response_format: {type: "json_schema", json_schema: {name: "probe", strict: true,
@@ -128,12 +146,14 @@ jobs:
           fi
 
       - name: Summary
-        if: steps.cfg.outputs.ready == 'true'
+        if: always() && steps.cfg.outputs.ready == 'true'
         run: |
           {
             echo "### Supabase backend deployed"
             echo ""
             echo "- API: https://$REF.supabase.co/functions/v1/api/health"
+            echo "- **Google OAuth redirect URI** (Google Cloud → Credentials → your OAuth client → Authorised redirect URIs):"
+            echo "  \`https://$REF.supabase.co/auth/v1/callback\`"
             echo "- **Paystack webhook URL** (set it in Paystack → Settings → API Keys & Webhooks):"
             echo "  \`https://$REF.supabase.co/functions/v1/api/v1/billing/webhook\`"
             key=$(curl -fsS "https://api.supabase.com/v1/projects/$REF/api-keys" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \

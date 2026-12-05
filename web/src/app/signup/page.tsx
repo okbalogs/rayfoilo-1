@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, MailCheck } from "lucide-react";
 import { useState } from "react";
 import { AuthShell } from "@/components/AuthShell";
+import { GoogleButton } from "@/components/GoogleButton";
 import { Button, Field, inputCls } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { useStore } from "@/lib/store";
@@ -62,7 +63,21 @@ export default function SignUp() {
       <div className="mb-3 self-start rounded-full bg-mint-surface px-3 py-1 text-sm font-semibold text-ink-800">Step 1 of 6</div>
       <h2 className="heading text-[2.4rem] leading-none sm:text-5xl">Create your account</h2>
       <p className="mt-2 text-fg-2">Plan your money and build financial discipline. Free forever on Junior.</p>
-      <form onSubmit={submit} className="mt-8 space-y-5">
+      <div className="mt-8 space-y-5">
+        <GoogleButton
+          label="Sign up with Google"
+          onError={setErr}
+          onSession={async (session) => {
+            actions.startSession(session);
+            const vault = await api.getVault().catch(() => null);
+            if (vault?.data?.accounts?.length) {
+              actions.applyRemote(vault.data, vault.version);
+              router.push("/app");
+            } else router.push("/onboarding");
+          }}
+        />
+      </div>
+      <form onSubmit={submit} className="mt-5 space-y-5">
         <div className="grid grid-cols-2 gap-4">
           <Field label="First name">
             <input className={inputCls} value={f.firstName} onChange={set("firstName")} autoComplete="given-name" />

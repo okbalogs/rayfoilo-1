@@ -42,6 +42,24 @@ Deno.test("Grok AI", async (s) => {
     assertMatch(b.messages[1].content, /I send money home/);
   });
 
+  await s.step("plan: a new account is planned with its type, name and the user's other accounts", async () => {
+    const { token } = t.addUser("ada@example.com");
+    const body = {
+      budget: 500000, currency: "NGN", occupation: "Trader", context: ["Supports family"], notes: "I sell fabrics",
+      account: { name: "Ada's Fabrics", kind: "Business" },
+      otherAccounts: [{ name: "Personal", kind: "Personal", occupation: "Trader", currency: "NGN", budget: 200000, wallets: ["Rent & bills", "Food", "Savings"] }],
+    };
+    const r = await t.req("POST", "/v1/ai/plan", { token, body });
+    assertEquals(r.status, 200, JSON.stringify(r.json));
+    const msgs = (t.calls.at(-1)!.body as { messages: { content: string }[] }).messages;
+    assertMatch(msgs[0].content, /Business account/);
+    assertMatch(msgs[1].content, /Account to plan: "Ada's Fabrics" \(Business\)/);
+    assertMatch(msgs[1].content, /"Personal" \(Personal, Trader, 200,000 NGN\/month\): wallets "Rent & bills", "Food", "Savings"/);
+    assertMatch(msgs[1].content, /Supports family/);
+    const bad = await t.req("POST", "/v1/ai/plan", { token, body: { ...body, account: { name: "x", kind: "Joint" } } });
+    assertEquals(bad.status, 400);
+  });
+
   await s.step("plan needs sign-in and valid input", async () => {
     assertEquals((await t.req("POST", "/v1/ai/plan", { body: { budget: 1, currency: "NGN", occupation: "x" } })).status, 401);
     const { token } = t.addUser("bad@example.com");

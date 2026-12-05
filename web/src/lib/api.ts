@@ -36,6 +36,9 @@ export class ApiError extends Error {
 /** True if this device holds a Supabase session (read synchronously). */
 export const hasSession = () => typeof localStorage !== "undefined" && !!localStorage.getItem(AUTH_STORAGE_KEY);
 
+/** Deep link the Android app registers (AndroidManifest.xml) for OAuth returns. */
+export const NATIVE_CALLBACK = "com.rayfolio.app://login-callback";
+
 const OFFLINE = () => new ApiError("Can't reach RAYFOLIO. Check your connection.", 0, "offline");
 
 function authError(e: AuthError): ApiError {
@@ -103,6 +106,51 @@ export const api = {
     const { data } = await supabase.auth.getSession();
     return data.session ? api.me() : null;
   },
+  /** Which sign-in providers are switched on in Supabase (public auth settings). */
+  async providers(): Promise<{ google: boolean }> {
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/settings`, { headers: { apikey: SUPABASE_KEY }, signal: AbortSignal.timeout(8000) });
+      const json = (await res.json()) as { external?: Record<string, boolean> };
+      return { google: !!json.external?.google };
+    } catch {
+      return { google: false };
+    }
+  },
+  /**
+   * Google sign-in. On the website the page goes to Google and comes back to /signin,
+   * which finishes the sign-in (returns null here). In the Android app Google opens in the
+   * system browser and returns through the com.rayfolio.app://login-callback deep link.
+   */
+  async signInWithGoogle(): Promise<Session | null> {
+    if (process.env.NEXT_PUBLIC_NATIVE !== "1") {
+      const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: `${window.location.origin}/signin` } });
+      if (error) throw authError(error);
+      return null;
+    }
+    const [{ App }, { Browser }] = await Promise.all([import("@capacitor/app"), import("@capacitor/browser")]);
+    const { data, error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: NATIVE_CALLBACK, skipBrowserRedirect: true } });
+    if (error || !data.url) throw error ? authError(error) : new ApiError("Couldn't start Google sign-in.", 400, "oauth_error");
+    const url = await new Promise<string>((resolve, reject) => {
+      const subs: { remove: () => Promise<void> }[] = [];
+      const done = (fn: () => void) => {
+        subs.forEach((s) => void s.remove());
+        fn();
+      };
+      void App.addListener("appUrlOpen", ({ url }) => url.startsWith(NATIVE_CALLBACK) && done(() => resolve(url))).then((s) => subs.push(s));
+      void Browser.addListener("browserFinished", () => done(() => reject(new ApiError("Google sign-in was cancelled.", 0, "cancelled")))).then((s) => subs.push(s));
+      void Browser.open({ url: data.url, presentationStyle: "popover" });
+    });
+    void Browser.close().catch(() => {});
+    const params = new URLSearchParams(url.split("#")[1] ?? url.split("?")[1] ?? "");
+    const err = params.get("error_description");
+    if (err) throw new ApiError(err, 400, "oauth_error");
+    const access_token = params.get("access_token");
+    const refresh_token = params.get("refresh_token");
+    if (!access_token || !refresh_token) throw new ApiError("Google sign-in didn't complete. Try again.", 400, "oauth_error");
+    const set = await supabase.auth.setSession({ access_token, refresh_token });
+    if (set.error) throw authError(set.error);
+    return api.me();
+  },
   async signout() {
     await supabase.auth.signOut({ scope: "local" });
   },
@@ -149,7 +197,7 @@ export const api = {
     return { version: res.version };
   },
 
-  aiPlan: (b: { budget: number; currency: string; occupation: string; context?: string[]; notes?: string }) =>
+  aiPlan: (b: import("./ai").PlanRequest) =>
     fn<{ summary: string; blueprints: Blueprint[]; model: string }>("POST", "/v1/ai/plan", { body: b, timeoutMs: 30_000 }),
   aiCoach: (b: { message: string; history: { who: "me" | "ai"; text: string }[]; snapshot: unknown }) => fn<{ reply: string; remaining: number }>("POST", "/v1/ai/coach", { body: b, timeoutMs: 30_000 }),
 

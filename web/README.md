@@ -19,7 +19,7 @@ npm test                     # bank-alert parser tests
 
 ## Accounts, sync and payments
 
-- **Accounts:** Supabase Auth (`src/lib/supabase.ts`, `src/lib/api.ts`). Sign-up sends a confirmation email whose link lands on `/signin` and signs the user in. "Forgot password?" emails a link to `/reset-password`. Changing the password in Settings signs out other devices. The session is kept on the device (`rayfolio:auth`).
+- **Accounts:** Supabase Auth (`src/lib/supabase.ts`, `src/lib/api.ts`). Sign-up sends a confirmation email whose link lands on `/signin` and signs the user in. "Forgot password?" emails a link to `/reset-password`. "Continue with Google" shows once Google is enabled in Supabase; the Android app finishes it through the `com.rayfolio.app://login-callback` deep link. Changing the password in Settings signs out other devices. The session is kept on the device (`rayfolio:auth`).
 - **Data:** stays on the device (`localStorage`, key `rayfolio:v3`) so the app works offline. `src/lib/sync.ts` backs it up to the `vaults` table (read under Row Level Security, written with the `save_vault` RPC) and keeps devices in step:
   - It pulls after sign-in and on focus or resume, and pushes changes after a short pause.
   - On a conflict the server copy wins, and the user is told.
@@ -38,6 +38,7 @@ npm test                     # bank-alert parser tests
 Onboarding asks for the monthly budget, occupation and, optionally, a few facts ("Pays rent", "Supports family"…) plus free text.
 
 - **Planner:** the API asks Grok for 3–7 wallets with percentages, sub-wallets and a reason for each. The client turns the percentages into amounts that sum exactly to the budget.
+- **Extra accounts:** "New account" first asks what the account is for (Personal or Business, and a name). The planner gets that, the occupation, facts and notes saved with the first account, and the user's other accounts and their wallets, so a business account gets business wallets and nothing is duplicated.
 - **Coach:** the RF coach (`/app/coach`) sends a compact summary of the active account (score, wallets, goals, spending by category) and gets a reply from Grok.
 - **Fallbacks:** if the API or Grok is unavailable, the built-in occupation blueprints and the offline coach answer instead, so nothing dead-ends. Daily limits depend on the plan.
 

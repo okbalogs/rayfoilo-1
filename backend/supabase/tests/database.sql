@@ -15,6 +15,15 @@ do $$ begin
   assert (select phone from public.profiles where id = '22222222-2222-4222-8222-222222222222') is null, 'invalid phone dropped';
 end $$;
 
+-- Google sign-ups: names come as given_name/family_name or full_name.
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('33333333-3333-4333-8333-333333333333', 'chidi@example.com', '{"full_name":"Chidi Okafor Jr","given_name":"Chidi","family_name":"Okafor"}'),
+  ('44444444-4444-4444-8444-444444444444', 'dayo@example.com', '{"name":"Dayo Adeyemi Bello"}');
+do $$ begin
+  assert (select first_name || '|' || last_name from public.profiles where id = '33333333-3333-4333-8333-333333333333') = 'Chidi|Okafor', 'google given/family names';
+  assert (select first_name || '|' || last_name from public.profiles where id = '44444444-4444-4444-8444-444444444444') = 'Dayo|Adeyemi Bello', 'full name split';
+end $$;
+
 -- ---- signed in as Ada
 set local role authenticated;
 set local request.jwt.claim.sub = '11111111-1111-4111-8111-111111111111';

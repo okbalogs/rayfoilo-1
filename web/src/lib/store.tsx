@@ -135,7 +135,7 @@ function useStoreImpl() {
       notify(text: string, tone: Notice["tone"] = "info") {
         update((s) => notify(s, text, tone));
       },
-      createAccount(input: { name: string; kind: Account["kind"]; currency: Currency; occupation: string; budget: number; wallets: Wallet[] }) {
+      createAccount(input: { name: string; kind: Account["kind"]; currency: Currency; occupation: string; budget: number; wallets: Wallet[]; context?: string[]; notes?: string }) {
         const id = uid("acc");
         update((s) => {
           s.accounts.push({
