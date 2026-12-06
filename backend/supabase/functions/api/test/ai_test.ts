@@ -23,8 +23,18 @@ const snapshot = {
   spendingByCategory: [{ category: "Food", amount: 42000 }],
 };
 
+const coachAnswer = {
+  reply: "Your **Food** wallet is ₦2,000 over. Tap Apply to move ₦2,000 from Savings.",
+  actions: [
+    { type: "move", name: "", from: "Savings", to: "Food", amount: 2000, icon: "wallet", frequency: "Monthly" },
+    { type: "create_wallet", name: "  Laptop   fund ", from: "", to: "", amount: 15000.4, icon: "laptop", frequency: "Monthly" },
+    { type: "move", name: "", from: "Food", to: "food", amount: 10, icon: "wallet", frequency: "Monthly" },
+    { type: "create_goal", name: "Rent", from: "", to: "", amount: -5, icon: "wallet", frequency: "Yearly" },
+  ],
+};
+
 Deno.test("Grok AI", async (s) => {
-  const t = setup({}, xai((b) => (b.messages.some((m) => m.content.includes("monthly budget") || m.content.startsWith("Monthly budget")) ? JSON.stringify(plan) : "Your **Food** wallet is ₦2,000 over. Make a trade-off from Savings.")));
+  const t = setup({}, xai((b) => (b.messages.some((m) => m.content.includes("monthly budget") || m.content.startsWith("Monthly budget")) ? JSON.stringify(plan) : JSON.stringify(coachAnswer))));
 
   await s.step("plan: calls Grok with a strict JSON schema and cleans the answer", async () => {
     const { token } = t.addUser("tola@example.com");
@@ -42,6 +52,36 @@ Deno.test("Grok AI", async (s) => {
     assertMatch(b.messages[1].content, /I send money home/);
   });
 
+  await s.step("plan: a new account is planned with its type, name and the user's other accounts", async () => {
+    const { token } = t.addUser("ada@example.com");
+    const body = {
+      budget: 500000, currency: "NGN", occupation: "Trader", context: ["Supports family"], notes: "I sell fabrics",
+      account: { name: "Ada's Fabrics", kind: "Business" },
+      otherAccounts: [{ name: "Personal", kind: "Personal", occupation: "Trader", currency: "NGN", budget: 200000, wallets: ["Rent & bills", "Food", "Savings"] }],
+    };
+    const r = await t.req("POST", "/v1/ai/plan", { token, body });
+    assertEquals(r.status, 200, JSON.stringify(r.json));
+    const msgs = (t.calls.at(-1)!.body as { messages: { content: string }[] }).messages;
+    assertMatch(msgs[0].content, /Business account/);
+    assertMatch(msgs[1].content, /Account to plan: "Ada's Fabrics" \(Business\)/);
+    assertMatch(msgs[1].content, /"Personal" \(Personal, Trader, 200,000 NGN\/month\): wallets "Rent & bills", "Food", "Savings"/);
+    assertMatch(msgs[1].content, /Supports family/);
+    const bad = await t.req("POST", "/v1/ai/plan", { token, body: { ...body, account: { name: "x", kind: "Joint" } } });
+    assertEquals(bad.status, 400);
+  });
+
+  await s.step("a Groq key (gsk_) is sent to Groq with a Groq model", async () => {
+    const g = setup({ XAI_API_KEY: "gsk_test" }, (c) => (c.url === "https://api.groq.com/openai/v1/chat/completions" ? { json: { choices: [{ message: { role: "assistant", content: JSON.stringify(plan) } }] } } : undefined));
+    const { token } = g.addUser("gina@example.com");
+    const r = await g.req("POST", "/v1/ai/plan", { token, body: { budget: 100000, currency: "NGN", occupation: "Nurse" } });
+    assertEquals(r.status, 200, JSON.stringify(r.json));
+    assertEquals(r.json.model, "openai/gpt-oss-120b");
+    const b = g.calls.at(-1)!.body as { model: string; reasoning_effort: string; max_tokens: number };
+    assertEquals(g.calls.at(-1)!.headers.authorization, "Bearer gsk_test");
+    assertEquals(b.reasoning_effort, "low");
+    assertEquals(b.max_tokens, 3000);
+  });
+
   await s.step("plan needs sign-in and valid input", async () => {
     assertEquals((await t.req("POST", "/v1/ai/plan", { body: { budget: 1, currency: "NGN", occupation: "x" } })).status, 401);
     const { token } = t.addUser("bad@example.com");
@@ -54,10 +94,20 @@ Deno.test("Grok AI", async (s) => {
     assertEquals(r.status, 200, JSON.stringify(r.json));
     assertMatch(r.json.reply, /Food/);
     assertEquals(r.json.remaining, 19);
+    // Actions are cleaned: at most 3, no self-moves, no negative amounts, names tidied.
+    assertEquals(r.json.actions, [
+      { type: "move", from: "Savings", to: "Food", amount: 2000 },
+      { type: "create_wallet", name: "Laptop fund", amount: 15000, icon: "laptop" },
+    ]);
+    assertEquals((t.calls.at(-1)!.body as { response_format: { json_schema: { name: string } } }).response_format.json_schema.name, "coach_reply");
     const sent = t.calls.at(-1)!.body as { messages: { role: string; content: string }[] };
     assertMatch(sent.messages[1].content, /"budget":150000/);
     assertEquals(sent.messages.at(-1)!.content, "I overspent, help");
-    for (let i = 0; i < 19; i++) await t.req("POST", "/v1/ai/coach", { token, body: { message: "hi", snapshot } });
+    for (let i = 0; i < 19; i++) {
+      t.resetLimits(); // the per-minute burst limit is tested separately
+      await t.req("POST", "/v1/ai/coach", { token, body: { message: "hi", snapshot } });
+    }
+    t.resetLimits();
     const limited = await t.req("POST", "/v1/ai/coach", { token, body: { message: "hi", snapshot } });
     assertEquals(limited.status, 429);
     assertEquals(limited.json.error.code, "ai_limit");

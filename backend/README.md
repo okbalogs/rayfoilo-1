@@ -56,6 +56,10 @@ Base URL: `https://<project-ref>.supabase.co/functions/v1/api`. Signed-in routes
 
 The function has `verify_jwt = false` so the Paystack webhook and public routes can reach it. Every signed-in route checks the token itself.
 
+## Security
+
+See [`../SECURITY.md`](../SECURITY.md): RLS, rate limits (`rate_limits` table, `lib/ratelimit.ts`), password rules, webhook signatures and headers.
+
 ## Run it locally
 
 Needs the [Supabase CLI](https://supabase.com/docs/guides/local-development) and Docker.
@@ -98,8 +102,9 @@ CI (`.github/workflows/supabase.yml`) runs both on every push touching `backend/
    | --- | --- | --- |
    | `SUPABASE_ACCESS_TOKEN` | secret | https://supabase.com/dashboard/account/tokens → Generate new token |
    | `SUPABASE_DB_PASSWORD` | secret | the database password from step 1 |
-   | `XAI_API_KEY` | secret | Grok key from https://console.x.ai (optional: AI falls back offline) |
+   | `XAI_API_KEY` | secret | AI key: xAI Grok (`xai-…`, https://console.x.ai) or Groq (`gsk_…`, https://console.groq.com). The backend picks the service from the key. Optional: AI falls back offline |
    | `PAYSTACK_SECRET_KEY` | secret | Paystack → Settings → API Keys (optional) |
+   | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secrets | Google sign-in (optional, see below) |
    | `SUPABASE_PROJECT_REF` | variable | the `<ref>` in `https://<ref>.supabase.co` |
    | `SITE_URL` | variable | where the website is hosted, e.g. `https://rayfolio.example` |
 
@@ -109,6 +114,14 @@ CI (`.github/workflows/supabase.yml`) runs both on every push touching `backend/
 4. Re-run **Web & Android** so the APK is built against your project.
 
 Optional function secrets you can add later with the CLI or the dashboard (Edge Functions → Secrets): `XAI_MODEL` (default `grok-4-1-fast-non-reasoning`), `CORS_ORIGINS`, `PAYSTACK_PLAN_SENIOR` / `_MANAGER` / `_PARTNER` (otherwise plans named "RAYFOLIO Senior/Manager/Partner" are found or created). Keep **Confirm email** on and set up custom SMTP (Authentication → Emails) before real traffic: Supabase's built-in mailer sends only a few emails an hour.
+
+### Google sign-in
+
+1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), configure the OAuth consent screen, then **Create credentials → OAuth client ID → Web application**.
+2. Under **Authorised redirect URIs** add `https://<ref>.supabase.co/auth/v1/callback`.
+3. Save the client ID and secret as the `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` repository secrets and run the deploy workflow. It switches Google on in Supabase Auth.
+
+The "Continue with Google" button appears on the sign-in and sign-up pages once Google is on. In the Android app, Google opens in the browser and returns to the app through `com.rayfolio.app://login-callback` (already allowed as a redirect URL by the workflow).
 
 ### Deploy from a terminal instead
 

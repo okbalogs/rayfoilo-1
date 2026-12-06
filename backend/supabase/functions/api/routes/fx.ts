@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../context.ts";
+import { rateLimit } from "../lib/ratelimit.ts";
 
 /** Units per 1 USD. Used when the live source is unavailable. */
 export const FALLBACK_RATES: Record<string, number> = { NGN: 1650, USD: 1, GBP: 0.79, EUR: 0.92, CAD: 1.36, KES: 129, GHS: 15.4, ZAR: 18.2 };
@@ -9,7 +10,7 @@ const TTL = 6 * 3600 * 1000;
 let cache: { at: number; body: { base: "USD"; rates: Record<string, number>; source: "live" | "fallback"; updatedAt: string } } | null = null;
 
 /** Exchange rates for the currencies the app supports, cached for six hours. */
-export const fx = new Hono<AppEnv>().get("/", async (c) => {
+export const fx = new Hono<AppEnv>().get("/", rateLimit("fx", 60, 60), async (c) => {
   const { env, fetch } = c.var.deps;
   if (!cache || Date.now() - cache.at > TTL) {
     try {

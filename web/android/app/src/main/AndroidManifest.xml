@@ -22,6 +22,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Google sign-in returns here from the browser (Supabase redirect). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.rayfolio.app" android:host="login-callback" />
+            </intent-filter>
+
         </activity>
 
         <!-- Reads bank / fintech transaction alerts after the user grants notification access. -->

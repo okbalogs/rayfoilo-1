@@ -54,6 +54,9 @@ export type Account = {
   goals: Goal[];
   transactions: Transaction[];
   seq: number;
+  /** What the user told the AI planner when creating this account (reused for new accounts). */
+  context?: string[];
+  notes?: string;
   /** behaviour counters feeding the discipline score */
   stats: { reallocations: number; exceptions: number; overspends: number; planAdjusts: number };
 };
