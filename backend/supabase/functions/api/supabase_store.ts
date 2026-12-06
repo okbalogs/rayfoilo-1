@@ -117,5 +117,8 @@ export function supabaseStore(env: Env): Store {
     async takeAiQuota(userId, kind) {
       return check(await admin.rpc("take_ai_quota", { p_user: userId, p_kind: kind }), "take_ai_quota") as number;
     },
+    async takeRateLimit(key, windowSeconds) {
+      return check(await admin.rpc("take_rate_limit", { p_key: key, p_window_seconds: windowSeconds }), "take_rate_limit") as number;
+    },
   };
 }

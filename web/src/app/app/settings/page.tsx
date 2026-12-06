@@ -11,6 +11,7 @@ import { api, ApiError } from "@/lib/api";
 import { PLAN_STATUS, startCheckout } from "@/lib/billing";
 import { money } from "@/lib/currency";
 import { PLANS, type PlanTier } from "@/lib/plans";
+import { passwordProblem } from "@/lib/password";
 import { useStore } from "@/lib/store";
 
 export default function Settings() {
@@ -161,7 +162,8 @@ function Security() {
 
   async function changePassword(e: React.FormEvent) {
     e.preventDefault();
-    if (pw.next.length < 8) return setMsg({ ok: false, text: "Use a new password of at least 8 characters." });
+    const problem = passwordProblem(pw.next);
+    if (problem) return setMsg({ ok: false, text: problem });
     setBusy(true);
     try {
       await api.changePassword(pw);

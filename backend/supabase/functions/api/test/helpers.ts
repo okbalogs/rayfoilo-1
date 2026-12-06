@@ -13,6 +13,7 @@ export function memoryStore() {
   const payments = new Map<string, Payment>();
   const hooks = new Set<string>();
   const quota = new Map<string, number>();
+  const limits = new Map<string, number>();
   const deleted: string[] = [];
 
   const store: Store = {
@@ -56,6 +57,10 @@ export function memoryStore() {
       quota.set(k, (quota.get(k) ?? 0) + 1);
       return quota.get(k)!;
     },
+    takeRateLimit: async (key) => {
+      limits.set(key, (limits.get(key) ?? 0) + 1);
+      return limits.get(key)!;
+    },
   };
 
   /** password null: a Google-only user. */
@@ -64,7 +69,9 @@ export function memoryStore() {
     users.set(id, { id, email, password, profile: { firstName, lastName: "Ade", phone: null } });
     return { id, token: `token-${email}` };
   };
-  return { store, addUser, users, subs, payments, deleted };
+  /** Starts a new rate-limit window for every key. */
+  const resetLimits = () => limits.clear();
+  return { store, addUser, users, subs, payments, deleted, resetLimits };
 }
 
 export function setup(envOverrides: Record<string, string> = {}, ...handlers: Handler[]) {

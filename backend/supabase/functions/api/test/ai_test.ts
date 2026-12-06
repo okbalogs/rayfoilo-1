@@ -103,7 +103,11 @@ Deno.test("Grok AI", async (s) => {
     const sent = t.calls.at(-1)!.body as { messages: { role: string; content: string }[] };
     assertMatch(sent.messages[1].content, /"budget":150000/);
     assertEquals(sent.messages.at(-1)!.content, "I overspent, help");
-    for (let i = 0; i < 19; i++) await t.req("POST", "/v1/ai/coach", { token, body: { message: "hi", snapshot } });
+    for (let i = 0; i < 19; i++) {
+      t.resetLimits(); // the per-minute burst limit is tested separately
+      await t.req("POST", "/v1/ai/coach", { token, body: { message: "hi", snapshot } });
+    }
+    t.resetLimits();
     const limited = await t.req("POST", "/v1/ai/coach", { token, body: { message: "hi", snapshot } });
     assertEquals(limited.status, 429);
     assertEquals(limited.json.error.code, "ai_limit");

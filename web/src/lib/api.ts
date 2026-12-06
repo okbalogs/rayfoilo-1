@@ -91,8 +91,9 @@ export const api = {
       options: { data: { first_name: b.firstName, last_name: b.lastName, phone: b.phone ?? "" }, emailRedirectTo: `${siteUrl()}/signin` },
     });
     if (error) throw authError(error);
-    // With confirmations on, an existing email comes back as a user with no identities.
-    if (data.user && data.user.identities?.length === 0) throw new ApiError("An account with this email already exists. Log in instead.", 409, "email_taken", { field: "email" });
+    // With confirmations on, an existing email comes back as a user with no identities. Answer exactly
+    // as for a new sign-up ("check your email"), so the form can't be used to find out who has an account.
+    if (data.user && data.user.identities?.length === 0) return null;
     if (!data.session) return null;
     return api.me();
   },

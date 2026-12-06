@@ -2,6 +2,7 @@ import { aiProvider } from "./services/grok.ts";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
+import { secureHeaders } from "hono/secure-headers";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv, Deps } from "./context.ts";
 import { ApiError } from "./lib/errors.ts";
@@ -28,6 +29,12 @@ export function createApp(deps: Deps) {
       maxAge: 86400,
     }),
   );
+  // JSON API: forbid framing and sniffing, never cache personal data.
+  app.use("*", secureHeaders({ crossOriginResourcePolicy: "cross-origin", contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } }));
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+  });
   app.use("*", bodyLimit({ maxSize: 200_000, onError: (c) => c.json({ error: { code: "too_large", message: "Request is too large." } }, 413) }));
   app.use("*", async (c, next) => {
     c.set("deps", deps);

@@ -8,6 +8,7 @@ import { AuthShell } from "@/components/AuthShell";
 import { GoogleButton } from "@/components/GoogleButton";
 import { Button, Field, inputCls } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
+import { PASSWORD_HINT, passwordProblem } from "@/lib/password";
 import { useStore } from "@/lib/store";
 
 export default function SignUp() {
@@ -24,7 +25,8 @@ export default function SignUp() {
     if (!f.firstName.trim() || !/^\S+@\S+\.\S+$/.test(f.email.trim())) return setErr("Add your first name and a valid email.");
     const phone = f.phone.replace(/[\s-]/g, "");
     if (phone && !/^(\+?234|0)[789][01]\d{8}$/.test(phone)) return setErr("Enter a Nigerian mobile number, e.g. 0803 123 4567.");
-    if (f.password.length < 8) return setErr("Use a password of at least 8 characters.");
+    const problem = passwordProblem(f.password);
+    if (problem) return setErr(problem);
     if (f.password !== f.confirm) return setErr("Passwords don't match.");
     if (!f.agree) return setErr("Please accept the Terms and Privacy Policy.");
     setErr("");
@@ -51,7 +53,7 @@ export default function SignUp() {
         <p className="mt-3 text-fg-2">
           We sent a confirmation link to <span className="font-semibold text-fg">{sentTo}</span>. Open it to finish creating your account, then log in.
         </p>
-        <p className="mt-6 text-sm text-fg-2">No email after a few minutes? Check spam, or sign up again with the right address.</p>
+        <p className="mt-6 text-sm text-fg-2">No email after a few minutes? Check spam, or sign up again with the right address. If you already have an account with this email, log in or reset your password instead.</p>
         <Link href="/signin" className="mt-8 inline-flex items-center gap-2 font-semibold text-ink-800 underline underline-offset-4">
           Go to log in <ArrowRight size={16} />
         </Link>
@@ -94,7 +96,7 @@ export default function SignUp() {
           <input className={inputCls} type="tel" inputMode="tel" value={f.phone} onChange={set("phone")} autoComplete="tel" placeholder="0803 123 4567" />
         </Field>
         <div className="grid gap-5 sm:grid-cols-2 sm:gap-4">
-          <Field label="Password">
+          <Field label="Password" hint={PASSWORD_HINT}>
             <input className={inputCls} type="password" value={f.password} onChange={set("password")} autoComplete="new-password" />
           </Field>
           <Field label="Confirm password">

@@ -104,6 +104,25 @@ set local role service_role;
 do $$ begin
   assert public.take_ai_quota('11111111-1111-4111-8111-111111111111', 'coach') = 1, 'quota starts at 1';
   assert public.take_ai_quota('11111111-1111-4111-8111-111111111111', 'coach') = 2, 'quota counts up';
+  assert public.take_rate_limit('test:key', 60) = 1, 'rate limit starts at 1';
+  assert public.take_rate_limit('test:key', 60) = 2, 'rate limit counts up';
+  assert public.take_rate_limit('test:other', 60) = 1, 'rate limits are per key';
+end $$;
+
+-- the API roles cannot touch rate limits
+reset role;
+set local role authenticated;
+do $$ begin
+  begin
+    perform public.take_rate_limit('x', 60);
+    assert false, 'authenticated cannot call take_rate_limit';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform count(*) from public.rate_limits;
+    assert false, 'authenticated cannot read rate_limits';
+  exception when insufficient_privilege then null;
+  end;
 end $$;
 
 -- ---- deleting a user removes their data

@@ -44,4 +44,6 @@ export interface Store {
 
   /** Counts one AI request today and returns today's count. */
   takeAiQuota(userId: string, kind: "plan" | "coach"): Promise<number>;
+  /** Counts one hit for `key` in the current window; returns the hits so far. */
+  takeRateLimit(key: string, windowSeconds: number): Promise<number>;
 }

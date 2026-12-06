@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../context.ts";
 import { requireUser } from "../lib/auth.ts";
+import { rateLimit } from "../lib/ratelimit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { body } from "../lib/validate.ts";
 import { planOf } from "../services/entitlements.ts";
@@ -42,7 +43,8 @@ export const me = new Hono<AppEnv>()
   })
 
   /** Deletes the account and everything in it, after stopping any paid plan. */
-  .delete("/", async (c) => {
+  // 5 tries per 15 minutes: the password check here must not become a password-guessing oracle.
+  .delete("/", rateLimit("delete-account", 5, 900, "user"), async (c) => {
     // Password users confirm with their password; Google-only users (no password) type DELETE.
     const { password, confirm } = await body(c, z.object({ password: z.string().min(1).optional(), confirm: z.string().optional() }));
     const { store } = c.var.deps;

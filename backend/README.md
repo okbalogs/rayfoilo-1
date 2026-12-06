@@ -56,6 +56,10 @@ Base URL: `https://<project-ref>.supabase.co/functions/v1/api`. Signed-in routes
 
 The function has `verify_jwt = false` so the Paystack webhook and public routes can reach it. Every signed-in route checks the token itself.
 
+## Security
+
+See [`../SECURITY.md`](../SECURITY.md): RLS, rate limits (`rate_limits` table, `lib/ratelimit.ts`), password rules, webhook signatures and headers.
+
 ## Run it locally
 
 Needs the [Supabase CLI](https://supabase.com/docs/guides/local-development) and Docker.

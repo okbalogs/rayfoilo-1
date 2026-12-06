@@ -101,7 +101,7 @@ jobs:
         if: steps.cfg.outputs.ready == 'true'
         run: supabase functions deploy api --project-ref "$REF" --use-api --yes
 
-      - name: Auth settings (Site URL, redirects, Google)
+      - name: Auth settings (Site URL, redirects, Google, password rules)
         if: steps.cfg.outputs.ready == 'true' && env.SITE != ''
         env:
           GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
@@ -111,11 +111,15 @@ jobs:
           body=$(jq -n --arg s "$site" --arg gid "$GOOGLE_CLIENT_ID" --arg gsec "$GOOGLE_CLIENT_SECRET" '
             {site_url: $s,
              uri_allow_list: ([$s + "/signin", $s + "/reset-password", "com.rayfolio.app://login-callback"] | join(",")),
-             mailer_autoconfirm: false, password_min_length: 8}
+             mailer_autoconfirm: false, password_min_length: 8,
+             password_required_characters: "abcdefghijklmnopqrstuvwxyz:ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789",
+             mailer_secure_email_change_enabled: true,
+             refresh_token_rotation_enabled: true, security_refresh_token_reuse_interval: 10}
             + (if ($gid != "" and $gsec != "") then {external_google_enabled: true, external_google_client_id: $gid, external_google_secret: $gsec} else {} end)')
-          curl -fsS -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
+          code=$(curl -sS -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
             -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
-            -d "$body" -o /dev/null
+            -d "$body" -o /tmp/auth.json -w '%{http_code}')
+          if [ "$code" != 200 ]; then echo "::error::Updating Auth settings failed (HTTP $code)"; jq -r '.message // .' /tmp/auth.json | head -c 600; exit 1; fi
           echo "Auth Site URL set to $site"
           if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then echo "Google sign-in enabled"; else echo "Google sign-in not configured (add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET secrets)"; fi
 
