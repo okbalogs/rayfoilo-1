@@ -66,6 +66,7 @@ export default function SignUp() {
       <div className="mt-8 space-y-5">
         <GoogleButton
           label="Sign up with Google"
+          legal
           onError={setErr}
           onSession={async (session) => {
             actions.startSession(session);
@@ -103,7 +104,15 @@ export default function SignUp() {
         <label className="flex items-start gap-3 text-sm text-fg-2">
           <input type="checkbox" checked={f.agree} onChange={set("agree")} className="mt-0.5 h-5 w-5 shrink-0 accent-[#072B24]" />
           <span>
-            I agree to RAYFOLIO&apos;s <a href="#" className="font-semibold text-fg underline underline-offset-2">Terms of Service</a> and <a href="#" className="font-semibold text-fg underline underline-offset-2">Privacy Policy</a>.
+            I agree to RAYFOLIO&apos;s{" "}
+            <Link href="/terms" className="font-semibold text-fg underline underline-offset-2">
+              Terms of Service
+            </Link>{" "}
+            and{" "}
+            <Link href="/privacy" className="font-semibold text-fg underline underline-offset-2">
+              Privacy Policy
+            </Link>
+            .
           </span>
         </label>
         {err && <p className="rounded-xl bg-red-500/8 px-4 py-3 text-sm text-red-600">{err}</p>}

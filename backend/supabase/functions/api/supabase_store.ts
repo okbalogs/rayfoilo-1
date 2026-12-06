@@ -41,7 +41,9 @@ export function supabaseStore(env: Env): Store {
   return {
     async userFromToken(token) {
       const { data, error } = await admin.auth.getUser(token);
-      return error || !data.user ? null : { id: data.user.id, email: data.user.email ?? "" };
+      if (error || !data.user) return null;
+      const providers = (data.user.app_metadata?.providers as string[] | undefined) ?? [data.user.app_metadata?.provider ?? "email"];
+      return { id: data.user.id, email: data.user.email ?? "", hasPassword: providers.includes("email") };
     },
     async checkPassword(email, password) {
       // A throwaway client so the check doesn't touch any shared session.

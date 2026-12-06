@@ -175,7 +175,15 @@ export const api = {
     const { error } = await supabase.auth.updateUser({ password });
     if (error) throw authError(error);
   },
-  deleteAccount: (password: string) => fn<void>("DELETE", "/v1/me", { body: { password } }),
+  /** Password users confirm with their password; Google-only users with the word DELETE. */
+  deleteAccount: (b: { password: string } | { confirm: string }) => fn<void>("DELETE", "/v1/me", { body: b }),
+  /** False for people who only sign in with Google: they have no password to change or confirm with. */
+  async hasPassword() {
+    const { data } = await supabase.auth.getSession();
+    const meta = data.session?.user.app_metadata;
+    const providers = (meta?.providers as string[] | undefined) ?? [meta?.provider ?? "email"];
+    return providers.includes("email");
+  },
 
   async getVault(): Promise<Vault> {
     if (!(await accessToken())) throw new ApiError("Sign in to continue.", 401, "unauthenticated");

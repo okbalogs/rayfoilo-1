@@ -1,10 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api, ApiError, type Session } from "@/lib/api";
 
 /** "Continue with Google". Hidden until Google is switched on in Supabase. */
-export function GoogleButton({ onSession, onError, label = "Continue with Google" }: { onSession: (s: Session) => void | Promise<void>; onError: (msg: string) => void; label?: string }) {
+export function GoogleButton({ onSession, onError, label = "Continue with Google", legal = false }: { onSession: (s: Session) => void | Promise<void>; onError: (msg: string) => void; label?: string; legal?: boolean }) {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -47,6 +48,13 @@ export function GoogleButton({ onSession, onError, label = "Continue with Google
         </svg>
         {busy ? "Opening Google…" : label}
       </button>
+      {legal && (
+        <p className="-mt-2 text-center text-xs text-fg-3">
+          By continuing with Google you agree to the{" "}
+          <Link href="/terms" className="underline underline-offset-2">Terms of Service</Link> and{" "}
+          <Link href="/privacy" className="underline underline-offset-2">Privacy Policy</Link>.
+        </p>
+      )}
       <div className="flex items-center gap-3 text-xs font-semibold uppercase tracking-wider text-fg-3">
         <span className="h-px flex-1 bg-ink-800/10" /> or <span className="h-px flex-1 bg-ink-800/10" />
       </div>

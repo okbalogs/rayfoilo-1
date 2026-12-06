@@ -4,7 +4,8 @@ import type { Tier } from "./services/plans.ts";
  * Everything the API needs from Supabase, behind one interface. The real one
  * (supabase_store.ts) uses the service-role client; tests use an in-memory one.
  */
-export type AuthedUser = { id: string; email: string };
+/** hasPassword: false for people who only sign in with Google (or another OAuth provider). */
+export type AuthedUser = { id: string; email: string; hasPassword: boolean };
 export type Profile = { firstName: string; lastName: string; phone: string | null };
 export type Subscription = {
   userId: string;

@@ -8,7 +8,7 @@ export const SECRET = "sk_test_fake";
 
 /** In-memory Store with a few users; tokens are `token-<email>`. */
 export function memoryStore() {
-  const users = new Map<string, AuthedUser & { password: string; profile: Profile }>();
+  const users = new Map<string, Omit<AuthedUser, "hasPassword"> & { password: string | null; profile: Profile }>();
   const subs = new Map<string, Subscription>();
   const payments = new Map<string, Payment>();
   const hooks = new Set<string>();
@@ -18,7 +18,7 @@ export function memoryStore() {
   const store: Store = {
     userFromToken: async (t) => {
       const u = [...users.values()].find((x) => `token-${x.email}` === t);
-      return u ? { id: u.id, email: u.email } : null;
+      return u ? { id: u.id, email: u.email, hasPassword: u.password !== null } : null;
     },
     checkPassword: async (email, pw) => [...users.values()].some((u) => u.email === email && u.password === pw),
     deleteUser: async (id) => {
@@ -58,7 +58,8 @@ export function memoryStore() {
     },
   };
 
-  const addUser = (email: string, firstName = "Tola", password = "secret123") => {
+  /** password null: a Google-only user. */
+  const addUser = (email: string, firstName = "Tola", password: string | null = "secret123") => {
     const id = crypto.randomUUID();
     users.set(id, { id, email, password, profile: { firstName, lastName: "Ade", phone: null } });
     return { id, token: `token-${email}` };

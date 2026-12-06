@@ -43,10 +43,15 @@ export const me = new Hono<AppEnv>()
 
   /** Deletes the account and everything in it, after stopping any paid plan. */
   .delete("/", async (c) => {
-    const { password } = await body(c, z.object({ password: z.string().min(1) }));
+    // Password users confirm with their password; Google-only users (no password) type DELETE.
+    const { password, confirm } = await body(c, z.object({ password: z.string().min(1).optional(), confirm: z.string().optional() }));
     const { store } = c.var.deps;
     const u = c.var.user;
-    if (!(await store.checkPassword(u.email, password))) throw new ApiError(400, "wrong_password", "That password is not right.", { field: "password" });
+    if (u.hasPassword) {
+      if (!password || !(await store.checkPassword(u.email, password))) throw new ApiError(400, "wrong_password", "That password is not right.", { field: "password" });
+    } else if (confirm?.trim().toUpperCase() !== "DELETE") {
+      throw new ApiError(400, "confirm_required", 'Type DELETE to confirm.', { field: "confirm" });
+    }
     const sub = await store.getSubscription(u.id);
     if (sub?.subscriptionCode && sub.emailToken && (sub.status === "active" || sub.status === "attention")) {
       await paystack(c.var.deps).disableSubscription(sub.subscriptionCode, sub.emailToken);

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, CreditCard } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DetectionSetup } from "@/components/app/Detection";
 import { PageHead } from "@/components/app/Shell";
 import { Button, Card, Field, cn, inputCls } from "@/components/ui";
@@ -150,6 +150,14 @@ function Security() {
   const [pw, setPw] = useState({ current: "", next: "" });
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [hasPassword, setHasPassword] = useState(true);
+  useEffect(() => {
+    let live = true;
+    void api.hasPassword().then((h) => live && setHasPassword(h));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   async function changePassword(e: React.FormEvent) {
     e.preventDefault();
@@ -166,10 +174,11 @@ function Security() {
   }
 
   async function deleteAccount() {
-    const password = prompt("This permanently deletes your RAYFOLIO account, every account and transaction, and cancels any paid plan. Enter your password to confirm.");
-    if (!password) return;
+    const warning = "This permanently deletes your RAYFOLIO account, every account and transaction, and cancels any paid plan.";
+    const answer = prompt(hasPassword ? `${warning} Enter your password to confirm.` : `${warning} Type DELETE to confirm.`);
+    if (!answer) return;
     try {
-      await api.deleteAccount(password);
+      await api.deleteAccount(hasPassword ? { password: answer } : { confirm: answer });
       actions.resetAll();
       router.push("/signup");
     } catch (e) {
@@ -181,12 +190,16 @@ function Security() {
     <div className="mt-4 grid gap-4 lg:grid-cols-2">
       <Card>
         <div className="text-sm font-medium text-fg-3">Password</div>
+        {!hasPassword ? (
+          <p className="mt-3 text-sm text-fg-2">You sign in with Google, so there&apos;s no RAYFOLIO password to change. Manage your sign-in security in your Google account.</p>
+        ) : (
         <form className="mt-4 space-y-4" onSubmit={changePassword}>
           <Field label="Current password"><input className={inputCls} type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
           <Field label="New password"><input className={inputCls} type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Field>
           {msg && <p className={cn("rounded-xl px-4 py-3 text-sm", msg.ok ? "bg-mint-surface text-ink-800" : "bg-red-500/8 text-red-600")}>{msg.text}</p>}
           <Button type="submit" variant="dark" disabled={busy || !pw.current}>Change password</Button>
         </form>
+        )}
       </Card>
       <Card>
         <div className="text-sm font-semibold text-red-700">Account</div>
@@ -195,6 +208,9 @@ function Security() {
           <Button variant="outline" onClick={() => { actions.signOut(); router.push("/signin"); }}>Sign out</Button>
           <Button variant="danger" onClick={deleteAccount}>Delete account</Button>
         </div>
+        <p className="mt-4 text-xs text-fg-3">
+          <Link href="/terms" className="underline underline-offset-2">Terms of Service</Link> · <Link href="/privacy" className="underline underline-offset-2">Privacy Policy</Link>
+        </p>
       </Card>
     </div>
   );
