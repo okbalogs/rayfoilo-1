@@ -82,6 +82,25 @@ Deno.test("Grok AI", async (s) => {
     assertEquals(b.max_tokens, 3000);
   });
 
+  await s.step("a schema validation failure is retried once in JSON mode", async () => {
+    let n = 0;
+    const r2 = setup({ XAI_API_KEY: "gsk_test" }, (c) => {
+      if (!c.url.includes("groq.com")) return undefined;
+      n += 1;
+      return n === 1
+        ? { status: 400, json: { error: { message: "Generated JSON does not match the expected schema.", code: "json_validate_failed" } } }
+        : { json: { choices: [{ message: { role: "assistant", content: JSON.stringify(coachAnswer) } }] } };
+    });
+    const { token } = r2.addUser("retry@example.com");
+    const r = await r2.req("POST", "/v1/ai/coach", { token, body: { message: "Move 2k to food", snapshot } });
+    assertEquals(r.status, 200, JSON.stringify(r.json));
+    assertEquals(r.json.actions.length, 2);
+    const [first, second] = r2.calls.filter((c) => c.url.includes("groq.com")).map((c) => c.body as { response_format: { type: string }; messages: { content: string }[] });
+    assertEquals(first.response_format.type, "json_schema");
+    assertEquals(second.response_format.type, "json_object");
+    assertMatch(second.messages.at(-1)!.content, /matches this JSON schema/);
+  });
+
   await s.step("plan needs sign-in and valid input", async () => {
     assertEquals((await t.req("POST", "/v1/ai/plan", { body: { budget: 1, currency: "NGN", occupation: "x" } })).status, 401);
     const { token } = t.addUser("bad@example.com");

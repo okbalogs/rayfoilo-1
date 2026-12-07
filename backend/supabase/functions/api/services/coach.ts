@@ -62,9 +62,11 @@ const SCHEMA = {
           name: { type: "string" },
           from: { type: "string" },
           to: { type: "string" },
-          amount: { type: "integer" },
-          icon: { type: "string", enum: [...ICON_KEYS] },
-          frequency: { type: "string", enum: [...FREQUENCIES] },
+          // Kept loose on purpose (cleanActions() checks them): strict enums here make the
+          // provider reject whole answers when a model leaves an unused field empty.
+          amount: { type: "number" },
+          icon: { type: "string", description: `One of: ${ICON_KEYS.join(", ")}` },
+          frequency: { type: "string", description: `One of: ${FREQUENCIES.join(", ")}` },
         },
       },
     },

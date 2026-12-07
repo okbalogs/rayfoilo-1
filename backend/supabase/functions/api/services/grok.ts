@@ -36,24 +36,40 @@ export async function grokChat(
   opts: { messages: Message[]; schema?: { name: string; schema: object }; temperature?: number; maxTokens?: number; timeoutMs?: number },
 ): Promise<string> {
   const { env } = deps;
-  if (!env.XAI_API_KEY) throw new AiError("AI is not configured on this server", 503);
+  const key = env.XAI_API_KEY?.trim();
+  if (!key) throw new AiError("AI is not configured on this server", 503);
   const ai = aiProvider(env);
 
-  let res: Response;
-  try {
-    res = await deps.fetch(`${ai.base}/chat/completions`, {
+  let messages = opts.messages;
+  const call = (responseFormat: object | undefined) =>
+    deps.fetch(`${ai.base}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${env.XAI_API_KEY.trim()}` },
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(opts.timeoutMs ?? 25_000),
       body: JSON.stringify({
         model: ai.model,
-        messages: opts.messages,
+        messages,
         temperature: opts.temperature ?? 0.4,
         max_tokens: (opts.maxTokens ?? 1500) + ai.tokenBonus,
         ...ai.extra,
-        ...(opts.schema && { response_format: { type: "json_schema", json_schema: { name: opts.schema.name, strict: true, schema: opts.schema.schema } } }),
+        ...(responseFormat && { response_format: responseFormat }),
       }),
     });
+  const strict = opts.schema && { type: "json_schema", json_schema: { name: opts.schema.name, strict: true, schema: opts.schema.schema } };
+
+  let res: Response;
+  try {
+    res = await call(strict);
+    // The model wrote JSON that didn't fit the schema exactly: ask once more in plain JSON mode,
+    // with the schema spelled out. Our own validation runs on the answer either way.
+    if (strict && res.status === 400) {
+      const detail = await res.clone().text().catch(() => "");
+      if (detail.includes("json_validate_failed")) {
+        console.warn(`${ai.name}: schema validation failed, retrying in JSON mode`);
+        messages = [...messages, { role: "system", content: `Answer with one JSON object that matches this JSON schema exactly:\n${JSON.stringify(opts.schema!.schema)}` }];
+        res = await call({ type: "json_object" });
+      }
+    }
   } catch (e) {
     throw new AiError(e instanceof Error && e.name === "TimeoutError" ? `${ai.name} took too long to answer` : `Could not reach ${ai.name}`, 504);
   }
