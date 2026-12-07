@@ -6,7 +6,10 @@ import { useCloudSync } from "./sync";
 import { api, hasSession, type ServerPlan, type ServerUser, type Session, type VaultData } from "./api";
 import { convert, type Currency } from "./currency";
 import type { Detected } from "./detect";
-import type { Account, Frequency, Notice, State, TxStatus, TxType, User, Wallet } from "./types";
+import type { Account, CoachMsg, CoachSuggestion, Frequency, Notice, State, TxStatus, TxType, User, Wallet } from "./types";
+
+/** Messages kept per account in the coach chat. */
+export const COACH_KEEP = 40;
 
 const KEY = "rayfolio:v3";
 
@@ -151,6 +154,26 @@ function useStoreImpl() {
           notify(s, `${input.name} is live with ${input.wallets.length} wallets. Deposit funds to start.`, "success");
         });
         return id;
+      },
+      /** Adds a message to an account's coach chat (that account even if the user switched meanwhile). */
+      addCoachMsg(accountId: string, msg: Omit<CoachMsg, "id" | "at">) {
+        update((s) => {
+          const acc = s.accounts.find((a) => a.id === accountId);
+          if (!acc) return;
+          acc.coach = [...(acc.coach ?? []), { ...msg, text: msg.text.slice(0, 1500), id: uid("m"), at: Date.now() }].slice(-COACH_KEEP);
+        });
+      },
+      setCoachSuggestion(accountId: string, msgId: string, index: number, status: CoachSuggestion["status"]) {
+        update((s) => {
+          const sug = s.accounts.find((a) => a.id === accountId)?.coach?.find((m) => m.id === msgId)?.actions?.[index];
+          if (sug) sug.status = status;
+        });
+      },
+      clearCoach(accountId: string) {
+        update((s) => {
+          const acc = s.accounts.find((a) => a.id === accountId);
+          if (acc) acc.coach = [];
+        });
       },
       switchAccount(id: string) {
         update((s) => {

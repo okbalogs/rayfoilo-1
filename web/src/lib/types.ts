@@ -1,3 +1,4 @@
+import type { CoachAction } from "./coachActions";
 import type { Currency } from "./currency";
 import type { Detected } from "./detect";
 import type { ServerPlan } from "./api";
@@ -42,6 +43,10 @@ export type Frequency = "Weekly" | "Bi-Weekly" | "Monthly" | "Milestone Pace";
 
 export type Goal = { id: string; name: string; icon: string; target: number; saved: number; frequency: Frequency };
 
+export type CoachSuggestion = { action: CoachAction; status: "pending" | "applied" | "dismissed" };
+/** One message in an account's AI coach chat (kept with the account, so it syncs). */
+export type CoachMsg = { id: string; who: "me" | "ai"; text: string; actions?: CoachSuggestion[]; at: number };
+
 export type Account = {
   id: string;
   name: string;
@@ -57,6 +62,8 @@ export type Account = {
   /** What the user told the AI planner when creating this account (reused for new accounts). */
   context?: string[];
   notes?: string;
+  /** The AI coach conversation for this account, newest last (capped). */
+  coach?: CoachMsg[];
   /** behaviour counters feeding the discipline score */
   stats: { reallocations: number; exceptions: number; overspends: number; planAdjusts: number };
 };

@@ -1,18 +1,17 @@
 "use client";
 
 import Image from "next/image";
-import { ArrowUp, Check, Sparkles, X } from "lucide-react";
+import { ArrowUp, Check, Sparkles, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { PageHead } from "@/components/app/Shell";
 import { Card, cn } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { coachReply, coachSnapshot } from "@/lib/coach";
-import { check, type CoachAction } from "@/lib/coachActions";
+import { check } from "@/lib/coachActions";
 import { useStore } from "@/lib/store";
+import type { CoachMsg, CoachSuggestion } from "@/lib/types";
 
-type Suggestion = { action: CoachAction; status: "pending" | "applied" | "dismissed" };
-type Msg = { id: number; who: "ai" | "me"; text: string; actions?: Suggestion[] };
 
 const PROMPTS = ["How do I raise my score?", "What should I fund next?", "Set up a wallet for my rent", "Where did my money go?", "I overspent, help", "How are my goals?"];
 
@@ -30,45 +29,46 @@ function Rich({ text }: { text: string }) {
 export default function Coach() {
   const { state, account, actions: store } = useStore();
   const first = state.user?.firstName || "there";
-  const [msgs, setMsgs] = useState<Msg[]>(() => [{ id: 0, who: "ai", text: coachReply("hello", account, first) }]);
+  // The chat is saved with the account: it survives reloads and syncs with the account.
+  const saved = account?.coach ?? [];
+  const greeting: CoachMsg = { id: "hello", who: "ai", text: coachReply("hello", account, first), at: 0 };
+  const msgs = [greeting, ...saved];
   const [input, setInput] = useState("");
   const [typing, setTyping] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [msgs, typing]);
+  }, [msgs.length, typing]);
 
   function send(text: string) {
     const t = text.trim();
-    if (!t || typing) return;
-    setMsgs((m) => [...m, { id: m.length, who: "me", text: t }]);
+    if (!t || typing || !account) return;
+    const accountId = account.id;
+    // Tell the coach which of its suggestions were applied or dismissed.
+    const history = saved.slice(-20).map(({ who, text, actions }) => {
+      const notes = (actions ?? []).filter((x) => x.status !== "pending").map((x) => `${x.status === "applied" ? "Applied" : "Dismissed"}: ${check(x.action, account).label}`);
+      return { who, text: (notes.length ? `${text}\n[${notes.join("; ")}]` : text).slice(0, 1500) };
+    });
+    store.addCoachMsg(accountId, { who: "me", text: t });
     setInput("");
     setTyping(true);
-    // Tell the coach which of its suggestions were applied or dismissed.
-    const history = msgs.slice(1).map(({ who, text, actions }) => {
-      const notes = (actions ?? []).filter((x) => x.status !== "pending").map((x) => `${x.status === "applied" ? "Applied" : "Dismissed"}: ${account ? check(x.action, account).label : x.action.type}`);
-      return { who, text: notes.length ? `${text}\n[${notes.join("; ")}]`.slice(0, 1500) : text };
-    });
-    const answer = account
-      ? api
-          .aiCoach({ message: t, history, snapshot: coachSnapshot(account) })
-          .then((r) => ({ text: r.reply, actions: (r.actions ?? []).map((action) => ({ action, status: "pending" as const })) }))
-          .catch((e) => ({
-            // Over the daily limit: say so. Anything else: the built-in coach answers offline.
-            text: e instanceof ApiError && e.code === "ai_limit" ? e.message : coachReply(t, account, first),
-            actions: [] as Suggestion[],
-          }))
-      : Promise.resolve({ text: coachReply(t, account, first), actions: [] as Suggestion[] });
-    void answer.then(({ text, actions }) => {
-      setMsgs((m) => [...m, { id: m.length, who: "ai", text, actions }]);
-      setTyping(false);
-    });
+    void api
+      .aiCoach({ message: t, history, snapshot: coachSnapshot(account) })
+      .then((r) => ({ text: r.reply, actions: (r.actions ?? []).map((action) => ({ action, status: "pending" as const })) }))
+      .catch((e) => ({
+        // Over the daily limit: say so. Anything else: the built-in coach answers offline.
+        text: e instanceof ApiError && e.code === "ai_limit" ? e.message : coachReply(t, account, first),
+        actions: [] as CoachSuggestion[],
+      }))
+      .then(({ text, actions }) => {
+        store.addCoachMsg(accountId, { who: "ai", text, actions: actions.length ? actions : undefined });
+        setTyping(false);
+      });
   }
 
-  function decide(msgId: number, index: number, apply: boolean) {
-    const msg = msgs.find((m) => m.id === msgId);
-    const sug = msg?.actions?.[index];
+  function decide(msgId: string, index: number, apply: boolean) {
+    const sug = saved.find((m) => m.id === msgId)?.actions?.[index];
     if (!sug || sug.status !== "pending" || !account) return;
     if (apply) {
       const c = check(sug.action, account);
@@ -76,12 +76,22 @@ export default function Coach() {
       c.run(store);
       store.notify(`${c.label}${c.detail ? ` (${c.detail})` : ""}: done.`, "success");
     }
-    setMsgs((m) => m.map((x) => (x.id === msgId ? { ...x, actions: x.actions?.map((a, i) => (i === index ? { ...a, status: apply ? "applied" : "dismissed" } : a)) } : x)));
+    store.setCoachSuggestion(account.id, msgId, index, apply ? "applied" : "dismissed");
+  }
+
+  function clear() {
+    if (account && saved.length && window.confirm("Clear this chat? The coach will start fresh.")) store.clearCoach(account.id);
   }
 
   return (
     <div>
-      <PageHead kicker="RF AI" title="AI Coach" />
+      <PageHead kicker="RF AI" title="AI Coach">
+        {saved.length > 0 && (
+          <button onClick={clear} className="inline-flex h-10 items-center gap-1.5 rounded-full border border-ink-800/10 px-4 text-sm font-semibold text-fg-2 transition hover:border-ink-800/40 hover:text-fg">
+            <Trash2 size={15} /> Clear chat
+          </button>
+        )}
+      </PageHead>
       <Card className="flex h-[calc(100dvh-230px)] min-h-[480px] flex-col p-0">
         <div className="flex-1 space-y-4 overflow-y-auto p-6">
           <AnimatePresence initial={false}>
