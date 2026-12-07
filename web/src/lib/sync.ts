@@ -6,7 +6,9 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { api, ApiError, hasSession, type VaultData } from "./api";
 import { applyRates } from "./currency";
 import { hashOf, syncedData, useStore } from "./store";
-import type { State } from "./types";
+import { undoExcessFunding } from "./limits";
+import type { PlanTier } from "./plans";
+import type { Account, State } from "./types";
 
 /*
  * Keeps this device and the server in step.
@@ -22,6 +24,8 @@ export function useCloudSync() {
     ref.current = state;
   });
   const busy = useRef(false);
+  /** Set after undoing funding for the plan limit, so a second refusal falls back to the saved copy. */
+  const limitRetry = useRef(false);
   const signedIn = state.hydrated && !!state.user && hasSession();
 
   const localHash = useMemo(() => hashOf(syncedData(state)), [state]);
@@ -47,15 +51,27 @@ export function useCloudSync() {
     try {
       const r = await api.putVault(s.sync.version, data);
       actions.markSynced(r.version, hash);
+      limitRetry.current = false;
     } catch (e) {
       if (e instanceof ApiError && e.code === "version_conflict") {
         actions.applyRemote((e.extra.data as VaultData) ?? { accounts: [], activeId: null }, Number(e.extra.version) || 0);
         actions.notify("Updated with changes from your other device.", "info");
       } else if (e instanceof ApiError && e.code === "allocation_limit") {
         // The server refused wallet money beyond the plan's limit (this device had an out-of-date plan,
-        // or was changed): go back to the saved copy and pick up the current plan.
-        actions.applyRemote((e.extra.data as VaultData) ?? { accounts: [], activeId: null }, Number(e.extra.version) || 0);
-        actions.notify(`Your ${String(e.extra.tier ?? "current")} plan's allocation limit stopped the last change to your wallets, so your last saved records were restored. Upgrade to put more into wallets.`, "warn");
+        // e.g. it lapsed while offline). Keep everything else and undo only the unsaved funding that
+        // went over; if that isn't enough, or was already tried, go back to the saved copy.
+        const saved = (e.extra.data as VaultData) ?? { accounts: [], activeId: null };
+        const tier = (e.extra.tier as PlanTier) ?? "Junior";
+        const ids = new Set(((saved.accounts as Account[]) ?? []).flatMap((a) => a.transactions?.map((t) => t.id) ?? []));
+        const trial = limitRetry.current ? null : undoExcessFunding(structuredClone(ref.current.accounts), ids, tier);
+        if (trial?.under && trial.undone > 0) {
+          limitRetry.current = true;
+          actions.undoOverLimit(ids, tier);
+        } else {
+          limitRetry.current = false;
+          actions.applyRemote(saved, Number(e.extra.version) || 0);
+          actions.notify(`Your ${tier} plan's allocation limit stopped the last change to your wallets, so your last saved records were restored.`, "warn");
+        }
         api.me().then((me) => actions.setBilling(me.plan)).catch(() => {});
       } else if (!onAuthError(e)) console.warn("Sync push failed; will retry", e);
     } finally {

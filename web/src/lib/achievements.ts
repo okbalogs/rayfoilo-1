@@ -31,7 +31,7 @@ const addDays = (ms: number, n: number) => {
 
 /** A deliberate money action: recording income or spending, funding, moving, saving. Transfers and exchanges don't count. */
 const DISCIPLINE = new Set(["inflow", "expense", "fund", "move", "goal"]);
-const deliberate = (t: Transaction) => DISCIPLINE.has(t.type) && (t.type !== "expense" || !!t.walletId);
+const deliberate = (t: Transaction) => !t.system && DISCIPLINE.has(t.type) && (t.type !== "expense" || !!t.walletId);
 
 /** The days (local) on which the member did at least one deliberate money action. */
 export function activeDays(acc: Account): Set<string> {
@@ -100,7 +100,7 @@ export function monthStats(acc: Account, month: string): MonthStats {
     expenses: expenses.length,
     logged: expenses.filter((e) => e.walletId).length,
     overspends: expenses.filter((e) => e.status === "Overspend").length,
-    moves: tx.filter((t) => t.type === "move").length,
+    moves: tx.filter((t) => t.type === "move" && !t.system).length,
     activeDays: days.size,
     longestStreak: longestStreak(days),
     topWallet: top ? { name: walletName(top[0]), amount: top[1] } : null,

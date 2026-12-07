@@ -5,7 +5,8 @@ import { uid } from "./allocation";
 import { useCloudSync } from "./sync";
 import { clearMembershipCache } from "./membership";
 import { transferKind } from "./profiles";
-import { roomIn } from "./limits";
+import { roomIn, undoExcessFunding } from "./limits";
+import type { PlanTier } from "./plans";
 import { money } from "./currency";
 
 export { transferKind };
@@ -149,6 +150,18 @@ function useStoreImpl() {
           s.accounts = (data.accounts as Account[]) ?? [];
           s.activeId = data.activeId && s.accounts.some((a) => a.id === data.activeId) ? data.activeId : (s.accounts[0]?.id ?? null);
           s.sync = { version, hash: hashOf(syncedData(s)) };
+        });
+      },
+      /**
+       * The server refused a save for the plan's allocation limit: keep this device's changes and undo
+       * only the unsaved wallet funding that went over (see undoExcessFunding). `savedTxIds`: the
+       * transactions already in the server's copy.
+       */
+      undoOverLimit(savedTxIds: Set<string>, tier: PlanTier) {
+        update((s) => {
+          undoExcessFunding(s.accounts, savedTxIds, tier);
+          s.plan = tier;
+          notify(s, `Your ${tier} plan's allocation limit was reached, so wallet funding over the limit went back to your Main Wallet. Everything else you recorded is kept.`, "warn");
         });
       },
       markSynced(version: number, hash: string) {

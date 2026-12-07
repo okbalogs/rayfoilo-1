@@ -168,7 +168,7 @@ Limits live in `services/plans.ts`. A failed renewal keeps the paid tier for a 3
 
 The combined balance of active wallets across all of a member's profiles, in NGN, is capped per plan: Junior ₦500,000, Senior ₦10,000,000, Manager ₦100,000,000, Partner unlimited. The Main Wallet and archived wallets don't count. The app stops funding at the limit, and `save_vault` checks it again on the server (migration `20261207180000_allocation_limit.sql`):
 
-- a save that **adds** to active wallets beyond the limit (5% margin for exchange-rate differences) is refused with `reason: "allocation_limit"` and the saved copy, which the app restores;
+- a save that **adds** to active wallets beyond the limit (5% margin for exchange-rate differences) is refused with `reason: "allocation_limit"` and the saved copy. The app then keeps all its changes and undoes only the unsaved wallet funding that went over, newest first, putting it back in the Main Wallet (`undoExcessFunding` in `web/src/lib/limits.ts`); if that isn't enough, it restores the saved copy;
 - a save that doesn't add (spending, moving, archiving) is always kept, so going over after a downgrade loses nothing;
 - the first upload of data made before sign-in is kept whatever it holds;
 - other currencies are converted with `public.fx_rates`, which the `/v1/fx` endpoint refreshes from live rates.

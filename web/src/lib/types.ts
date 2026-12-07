@@ -42,6 +42,8 @@ export type Transaction = {
   linkId?: string;
   /** When it was recorded (ms). Older records have none; streaks, the Journey and Wrapped use only dated ones. */
   at?: number;
+  /** Made by RAYFOLIO, not the member (e.g. funding undone at the plan limit); never counts toward achievements. */
+  system?: boolean;
 };
 
 export type Frequency = "Weekly" | "Bi-Weekly" | "Monthly" | "Milestone Pace";

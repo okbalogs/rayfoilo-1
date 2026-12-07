@@ -26,3 +26,39 @@ export function roomIn(acc: Account, accounts: Account[], tier: PlanTier) {
   const room = headroom(accounts, tier);
   return Number.isFinite(room) ? Math.floor(convert(room, "NGN", acc.currency)) : Number.POSITIVE_INFINITY;
 }
+
+/**
+ * After the server refused a save for going over the plan's limit: undo only the wallet funding
+ * that isn't saved on the server yet, newest first, until the total is back under the limit.
+ * Every other change (spending, income, goals, moves made offline) stays. The money goes back
+ * to each profile's Main Wallet, recorded as a move. Changes `accounts` in place.
+ */
+export function undoExcessFunding(accounts: Account[], savedTxIds: Set<string>, tier: PlanTier, now = Date.now()) {
+  const cap = capFor(tier);
+  let excess = activeAllocation(accounts) - cap;
+  let undone = 0;
+  if (!Number.isFinite(cap) || excess <= 0) return { undone, under: true };
+  const unsaved = accounts
+    .flatMap((acc) => acc.transactions.filter((t) => t.type === "fund" && !savedTxIds.has(t.id)).map((t) => ({ acc, t })))
+    .sort((a, b) => (b.t.at ?? 0) - (a.t.at ?? 0) || b.t.seq - a.t.seq);
+  for (const { acc, t } of unsaved) {
+    if (excess <= 0) break;
+    const w = acc.wallets.find((x) => x.id === t.walletId);
+    if (!w) continue;
+    const amt = Math.min(t.amount, Math.max(0, w.balance), Math.ceil(convert(excess, "NGN", acc.currency)));
+    if (amt <= 0) continue;
+    w.balance -= amt;
+    let left = amt;
+    for (const s of [...w.subwallets].sort((a, b) => b.balance - a.balance)) {
+      const take = Math.min(left, Math.max(0, s.balance));
+      s.balance -= take;
+      left -= take;
+    }
+    acc.main += amt;
+    acc.seq += 1;
+    acc.transactions.unshift({ id: `t_${Math.random().toString(36).slice(2, 9)}`, seq: acc.seq, type: "move", amount: amt, label: `Funding undone: ${w.name} → Main Wallet (plan limit)`, walletId: w.id, status: "Completed", at: now, system: true });
+    excess -= convert(amt, acc.currency, "NGN");
+    undone += convert(amt, acc.currency, "NGN");
+  }
+  return { undone, under: excess <= 0.5 };
+}
