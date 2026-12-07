@@ -131,7 +131,7 @@ jobs:
           EMAIL_FROM: ${{ vars.EMAIL_FROM }}
           EMAIL_FROM_NAME: ${{ vars.EMAIL_FROM_NAME }}
         run: |
-          # Branded emails go in either way; Resend replaces Supabase's built-in mailer when its key is set.
+          # With RESEND_API_KEY set, Resend replaces Supabase's built-in mailer and the branded templates go in.
           body=$(jq -n --rawfile c confirmation.html --rawfile r recovery.html --rawfile e email_change.html '{
             mailer_subjects_confirmation: "Confirm your RAYFOLIO account", mailer_templates_confirmation_content: $c,
             mailer_subjects_recovery: "Reset your RAYFOLIO password", mailer_templates_recovery_content: $r,
@@ -155,7 +155,9 @@ jobs:
               smtp_host: "smtp.resend.com", smtp_port: "465", smtp_user: "resend", smtp_pass: $k,
               smtp_admin_email: $f, smtp_sender_name: $n, smtp_max_frequency: 60, rate_limit_email_sent: 30}')
           else
-            echo "::warning::RESEND_API_KEY is not set: Supabase's built-in mailer is used, which only reaches your Supabase team's emails and sends 2 an hour."
+            # Supabase's free plan only takes custom templates together with your own SMTP.
+            echo "::warning::RESEND_API_KEY is not set: Supabase's built-in mailer is used, which only reaches your Supabase team's emails and sends 2 an hour. Email templates are left as they are."
+            exit 0
           fi
           code=$(curl -sS -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
             -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
