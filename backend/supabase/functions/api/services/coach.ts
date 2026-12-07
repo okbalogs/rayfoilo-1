@@ -54,8 +54,9 @@ Actions (changes the user applies with one tap):
 - "create_goal": name, amount = target, frequency.
 - "record_income": money received into this profile (salary, sales, payment received); it lands in the Main Wallet. amount, name = short description. Not for loans or transfers from their other profiles unless they confirm it.
 - "record_expense": money spent. from = the exact wallet name it came out of (put it in "from", not "to"), amount, name = short description. Split a purchase across wallets with one record_expense per wallet, e.g. 6,000 food and 3,000 transport = two record_expense actions; the parts must add up to the total they told you.
+- "transfer_profile": money moved from this profile's Main Wallet to another of their profiles (e.g. paying themselves from the business: an owner's withdrawal). to = the other profile's exact name from otherProfiles, amount in this profile's currency, name = short note. Never record it as income or spending.
 - Amounts are whole numbers in the profile's currency. At most 5 actions. Unused fields: empty string, or "wallet" for icon and "Monthly" for frequency.
-- For things you can't do from chat (deleting, renaming, other profiles, reports), say where to do it in the app; the manual controls are always there.`;
+- For things you can't do from chat (deleting, renaming, changing another profile's wallets, reports), say where to do it in the app; the manual controls are always there.`;
 
 export type CoachAction =
   | { type: "create_wallet"; name: string; icon: string; amount: number }
@@ -63,7 +64,8 @@ export type CoachAction =
   | { type: "set_plan"; name: string; amount: number }
   | { type: "create_goal"; name: string; amount: number; frequency: (typeof FREQUENCIES)[number] }
   | { type: "record_income"; name: string; amount: number }
-  | { type: "record_expense"; from: string; name: string; amount: number };
+  | { type: "record_expense"; from: string; name: string; amount: number }
+  | { type: "transfer_profile"; to: string; name: string; amount: number };
 
 /** Goal frequencies the app knows (web/src/lib/types.ts). */
 const FREQUENCIES = ["Weekly", "Bi-Weekly", "Monthly", "Milestone Pace"] as const;
@@ -82,7 +84,7 @@ const SCHEMA = {
         additionalProperties: false,
         required: ["type", "name", "from", "to", "amount", "icon", "frequency"],
         properties: {
-          type: { type: "string", enum: ["create_wallet", "move", "set_plan", "create_goal", "record_income", "record_expense"] },
+          type: { type: "string", enum: ["create_wallet", "move", "set_plan", "create_goal", "record_income", "record_expense", "transfer_profile"] },
           name: { type: "string" },
           from: { type: "string" },
           to: { type: "string" },
@@ -119,6 +121,9 @@ export function cleanActions(raw: unknown): CoachAction[] {
       out.push({ type: "create_goal", name, amount, frequency: (FREQUENCIES as readonly string[]).includes(a.frequency) ? a.frequency : "Monthly" });
     } else if (a?.type === "record_income") {
       out.push({ type: "record_income", name: text(a.name, 60) || "Income", amount });
+    } else if (a?.type === "transfer_profile") {
+      const to = text(a.to, 60);
+      if (to) out.push({ type: "transfer_profile", to, name: text(a.name, 40), amount });
     } else if (a?.type === "record_expense") {
       const from = text(a.from, 40) || text(a.to, 40);
       if (from) out.push({ type: "record_expense", from, name: text(a.name, 60) || "Spending", amount });

@@ -47,7 +47,7 @@ export default function Coach() {
     const accountId = account.id;
     // Tell the coach which of its suggestions were applied or dismissed.
     const history = saved.slice(-20).map(({ who, text, actions }) => {
-      const notes = (actions ?? []).filter((x) => x.status !== "pending").map((x) => `${x.status === "applied" ? "Applied" : "Dismissed"}: ${check(x.action, account).label}`);
+      const notes = (actions ?? []).filter((x) => x.status !== "pending").map((x) => `${x.status === "applied" ? "Applied" : "Dismissed"}: ${check(x.action, account, state.accounts).label}`);
       return { who, text: (notes.length ? `${text}\n[${notes.join("; ")}]` : text).slice(0, 1500) };
     });
     store.addCoachMsg(accountId, { who: "me", text: t });
@@ -71,7 +71,7 @@ export default function Coach() {
     const sug = saved.find((m) => m.id === msgId)?.actions?.[index];
     if (!sug || sug.status !== "pending" || !account) return;
     if (apply) {
-      const c = check(sug.action, account);
+      const c = check(sug.action, account, state.accounts);
       if (!c.run) return;
       c.run(store);
       store.notify(`${c.label}${c.detail ? ` (${c.detail})` : ""}: done.`, "success");
@@ -106,7 +106,7 @@ export default function Coach() {
                     <div className="mt-2 space-y-2">
                       {m.actions.some((a) => a.status === "pending") && <p className="px-1 text-xs text-fg-3">Suggested by RF. Nothing changes until you tap Apply.</p>}
                       {m.actions.map((sug, i) => {
-                        const c = check(sug.action, account);
+                        const c = check(sug.action, account, state.accounts);
                         return (
                           <div key={i} className="rounded-2xl border border-ink-800/10 bg-white p-3.5">
                             <div className="flex items-start gap-3">

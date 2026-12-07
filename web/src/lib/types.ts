@@ -24,7 +24,8 @@ export type Wallet = {
   reason?: string;
 };
 
-export type TxType = "inflow" | "expense" | "fund" | "move" | "goal" | "exchange";
+/** "transfer": money moved between the user's own profiles (never income or spending). */
+export type TxType = "inflow" | "expense" | "fund" | "move" | "goal" | "exchange" | "transfer";
 export type TxStatus = "Completed" | "Pending" | "Exception" | "Overspend";
 
 export type Transaction = {
@@ -37,6 +38,8 @@ export type Transaction = {
   toWalletId?: string;
   category?: string;
   status: TxStatus;
+  /** Both sides of a transfer between profiles share this id. */
+  linkId?: string;
 };
 
 export type Frequency = "Weekly" | "Bi-Weekly" | "Monthly" | "Milestone Pace";

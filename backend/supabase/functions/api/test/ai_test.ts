@@ -33,6 +33,7 @@ const coachAnswer = {
     { type: "record_income", name: "Salary", from: "", to: "", amount: 150000, icon: "wallet", frequency: "Monthly" },
     { type: "record_expense", name: "Lunch", from: "Food", to: "", amount: 3500, icon: "wallet", frequency: "Monthly" },
     { type: "record_expense", name: "Lunch", from: "", to: "", amount: 3500, icon: "wallet", frequency: "Monthly" },
+    { type: "transfer_profile", name: "My pay", from: "", to: "Personal", amount: 50000, icon: "wallet", frequency: "Monthly" },
   ],
 };
 
@@ -100,7 +101,7 @@ Deno.test("Grok AI", async (s) => {
     const { token } = r2.addUser("retry@example.com");
     const r = await r2.req("POST", "/v1/ai/coach", { token, body: { message: "Move 2k to food", snapshot } });
     assertEquals(r.status, 200, JSON.stringify(r.json));
-    assertEquals(r.json.actions.length, 4);
+    assertEquals(r.json.actions.length, 5);
     const [first, second] = r2.calls.filter((c) => c.url.includes("groq.com")).map((c) => c.body as { response_format: { type: string }; messages: { content: string }[] });
     assertEquals(first.response_format.type, "json_schema");
     assertEquals(second.response_format.type, "json_object");
@@ -138,6 +139,7 @@ Deno.test("Grok AI", async (s) => {
       { type: "create_wallet", name: "Laptop fund", amount: 15000, icon: "laptop" },
       { type: "record_income", name: "Salary", amount: 150000 },
       { type: "record_expense", from: "Food", name: "Lunch", amount: 3500 },
+      { type: "transfer_profile", to: "Personal", name: "My pay", amount: 50000 },
     ]);
     assertEquals((t.calls.at(-1)!.body as { response_format: { json_schema: { name: string } } }).response_format.json_schema.name, "coach_reply");
     const sent = t.calls.at(-1)!.body as { messages: { role: string; content: string }[] };

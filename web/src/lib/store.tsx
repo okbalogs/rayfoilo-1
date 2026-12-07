@@ -4,6 +4,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { uid } from "./allocation";
 import { useCloudSync } from "./sync";
 import { clearMembershipCache } from "./membership";
+import { transferKind } from "./profiles";
+
+export { transferKind };
 import { api, hasSession, type ServerPlan, type ServerUser, type Session, type VaultData } from "./api";
 import { convert, type Currency } from "./currency";
 import type { Detected } from "./detect";
@@ -31,7 +34,7 @@ const toUser = (u: ServerUser): User => ({ id: u.id, firstName: u.firstName, las
 
 type Mutator = (s: State) => void;
 
-function pushTx(acc: Account, t: { type: TxType; amount: number; label: string; walletId?: string; toWalletId?: string; status?: TxStatus; category?: string }) {
+function pushTx(acc: Account, t: { type: TxType; amount: number; label: string; walletId?: string; toWalletId?: string; status?: TxStatus; category?: string; linkId?: string }) {
   acc.seq += 1;
   acc.transactions.unshift({ id: uid("t"), seq: acc.seq, status: "Completed", ...t });
 }
@@ -359,6 +362,26 @@ function useStoreImpl() {
           pushTx(f, { type: "exchange", amount, label: `Exchange to ${t.name} (${t.currency})` });
           pushTx(t, { type: "exchange", amount: received, label: `Exchange from ${f.name} (${f.currency})` });
           notify(s, `Exchanged into ${t.name}.`, "success");
+        });
+      },
+      /**
+       * Moves money from one profile's Main Wallet to another's. Recorded on both sides as a
+       * linked transfer (e.g. an owner's withdrawal), never as spending or new income.
+       */
+      transferProfiles(fromId: string, toId: string, amount: number, note = "") {
+        update((s) => {
+          const f = s.accounts.find((a) => a.id === fromId);
+          const t = s.accounts.find((a) => a.id === toId);
+          if (!f || !t || f.id === t.id || amount <= 0 || amount > f.main) return;
+          const received = f.currency === t.currency ? amount : Math.round(convert(amount, f.currency, t.currency) * 100) / 100;
+          const kind = transferKind(f, t);
+          const linkId = uid("x");
+          const extra = note.trim() ? ` · ${note.trim().slice(0, 40)}` : "";
+          f.main -= amount;
+          t.main += received;
+          pushTx(f, { type: "transfer", amount, label: `${kind} to ${t.name}${extra}`, category: kind, linkId });
+          pushTx(t, { type: "transfer", amount: received, label: `${kind} from ${f.name}${extra}`, category: kind, linkId });
+          notify(s, `${kind}: ${f.name} → ${t.name}.`, "success");
         });
       },
       deleteTx(id: string) {

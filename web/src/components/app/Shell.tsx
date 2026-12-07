@@ -15,6 +15,7 @@ import {
   Goal,
   Grid2x2,
   Home,
+  Layers,
   IdCard,
   LineChart,
   ListOrdered,
@@ -37,6 +38,7 @@ import { useStore } from "@/lib/store";
 
 const NAV = [
   { href: "/app", label: "Home", icon: Home },
+  { href: "/app/profiles", label: "All Profiles", icon: Layers },
   { href: "/app/wallets", label: "Wallets", icon: Wallet },
   { href: "/app/transactions", label: "Activity", icon: ListOrdered },
   { href: "/app/goals", label: "Goals", icon: Goal },
@@ -177,7 +179,12 @@ function TopBar() {
                   {a.id === account.id && <Check size={18} className="text-mint-deep" />}
                 </button>
               ))}
-              <Link href="/new-account" onClick={close} className="mt-1 flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold hover:bg-subtle">
+              {state.accounts.length > 1 && (
+                <Link href="/app/profiles" onClick={close} className="mt-1 flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold hover:bg-subtle">
+                  <Layers size={16} /> All profiles
+                </Link>
+              )}
+              <Link href="/new-account" onClick={close} className="flex items-center gap-2 rounded-xl px-3 py-3 text-sm font-semibold hover:bg-subtle">
                 <Plus size={16} /> Add account
               </Link>
             </Pop>

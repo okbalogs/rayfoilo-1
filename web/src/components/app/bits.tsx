@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Globe, PiggyBank, Wallet as WalletIcon, X } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Globe, PiggyBank, Repeat, Wallet as WalletIcon, X } from "lucide-react";
 import { cn } from "@/components/ui";
 import { money, type Currency } from "@/lib/currency";
 import type { Transaction, Wallet } from "@/lib/types";
@@ -12,6 +12,7 @@ const TX_META: Record<Transaction["type"], { icon: typeof ArrowUpRight; tone: st
   move: { icon: ArrowLeftRight, tone: "bg-[#7CD9DB] text-ink-900", sign: 0 },
   goal: { icon: PiggyBank, tone: "bg-sun text-ink-900", sign: 0 },
   exchange: { icon: Globe, tone: "bg-[#9AD4FF] text-ink-900", sign: 0 },
+  transfer: { icon: Repeat, tone: "bg-[#E9C8FF] text-ink-900", sign: 0 },
 };
 
 const STATUS_TONE: Record<Transaction["status"], string> = {
