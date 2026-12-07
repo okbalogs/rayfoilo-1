@@ -59,8 +59,14 @@ export async function grokChat(
   }
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    console.error(`${ai.name} error`, res.status, detail.slice(0, 500));
-    throw new AiError(res.status === 429 ? `${ai.name} is busy right now` : `${ai.name} returned ${res.status}`, res.status === 429 ? 503 : 502);
+    console.error(`${ai.name} error`, res.status, detail.slice(0, 2000));
+    let reason = "";
+    try {
+      reason = String((JSON.parse(detail) as { error?: { message?: string; code?: string } }).error?.code ?? "");
+    } catch {
+      /* not JSON */
+    }
+    throw new AiError(res.status === 429 ? `${ai.name} is busy right now` : `${ai.name} returned ${res.status}${reason ? ` (${reason.slice(0, 60)})` : ""}`, res.status === 429 ? 503 : 502);
   }
   const data = (await res.json()) as { choices?: { message?: { content?: string | null; refusal?: string | null } }[] };
   const msg = data.choices?.[0]?.message;
