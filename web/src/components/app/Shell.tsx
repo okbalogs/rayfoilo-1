@@ -15,6 +15,7 @@ import {
   Goal,
   Grid2x2,
   Home,
+  IdCard,
   LineChart,
   ListOrdered,
   LogOut,
@@ -43,6 +44,7 @@ const NAV = [
   { href: "/app/exchange", label: "Exchange", icon: ArrowLeftRight },
   { href: "/app/insights", label: "Insights", icon: LineChart },
   { href: "/app/coach", label: "AI Coach", icon: Bot },
+  { href: "/app/membership", label: "Membership", icon: IdCard },
   { href: "/app/settings", label: "Settings", icon: Settings },
 ];
 

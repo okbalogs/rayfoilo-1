@@ -1,6 +1,7 @@
 import { createApp } from "../app.ts";
 import { loadEnv } from "../env.ts";
-import type { AuthedUser, Payment, Profile, Store, Subscription } from "../store.ts";
+import type { AuthedUser, Membership, Payment, Profile, Store, Subscription } from "../store.ts";
+import type { Tier } from "../services/plans.ts";
 
 export type Call = { method: string; url: string; headers: Record<string, string>; body: unknown };
 export type Handler = (call: Call) => { status?: number; json: unknown } | undefined;
@@ -15,6 +16,10 @@ export function memoryStore() {
   const quota = new Map<string, number>();
   const limits = new Map<string, number>();
   const deleted: string[] = [];
+  const members = new Map<string, Membership>();
+  const history = new Map<string, { tier: Tier; at: Date }[]>();
+  let seq = 0;
+  const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
   const store: Store = {
     userFromToken: async (t) => {
@@ -52,6 +57,25 @@ export function memoryStore() {
     },
     recordWebhook: async (id) => (hooks.has(id) ? false : (hooks.add(id), true)),
     forgetWebhook: async (id) => void hooks.delete(id),
+    claimMembership: async (id, tier) => {
+      if (!members.has(id)) {
+        seq += 1;
+        members.set(id, { memberId: `RF-2026-MEMB${A[seq % 32]}${A[Math.floor(seq / 32) % 32]}`, publicVerify: true, createdAt: new Date() });
+        history.set(id, [{ tier, at: new Date() }]);
+      }
+      return { ...members.get(id)! };
+    },
+    getMembership: async (id) => (members.has(id) ? { ...members.get(id)! } : undefined),
+    findMembership: async (memberId) => {
+      const e = [...members.entries()].find(([, m]) => m.memberId === memberId);
+      return e ? { ...e[1], userId: e[0] } : undefined;
+    },
+    setMembershipVisibility: async (id, v) => {
+      const m = members.get(id);
+      if (m) m.publicVerify = v;
+    },
+    tierHistory: async (id) => [...(history.get(id) ?? [])].reverse(),
+    addTierHistory: async (id, tier) => void history.set(id, [...(history.get(id) ?? []), { tier, at: new Date() }]),
     takeAiQuota: async (id, kind) => {
       const k = `${id}:${kind}`;
       quota.set(k, (quota.get(k) ?? 0) + 1);
@@ -71,7 +95,7 @@ export function memoryStore() {
   };
   /** Starts a new rate-limit window for every key. */
   const resetLimits = () => limits.clear();
-  return { store, addUser, users, subs, payments, deleted, resetLimits };
+  return { store, addUser, users, subs, payments, deleted, resetLimits, members };
 }
 
 export function setup(envOverrides: Record<string, string> = {}, ...handlers: Handler[]) {

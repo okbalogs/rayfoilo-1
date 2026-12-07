@@ -11,6 +11,17 @@ import { AUTH_STORAGE_KEY, siteUrl, supabase, SUPABASE_KEY, SUPABASE_URL } from 
  */
 export type ServerUser = { id: string; email: string; firstName: string; lastName: string; phone?: string };
 export type ServerPlan = { tier: PlanTier; status: "free" | "active" | "non-renewing" | "attention" | "cancelled"; renews: boolean; currentPeriodEnd: string | null; canManage: boolean };
+/** The RAYFOLIO membership card, as the server sees it (the ID is only ever made there). */
+export type Membership = {
+  memberId: string;
+  name: string;
+  tier: PlanTier;
+  title: string;
+  memberSince: string;
+  publicVerify: boolean;
+  history: { tier: PlanTier; title: string; at: string }[];
+};
+export type VerifiedMember = { memberId: string; name: string; tier: PlanTier; title: string; memberSince: string; valid: true };
 export type Session = { user: ServerUser; plan: ServerPlan };
 export type VaultData = { accounts: unknown[]; activeId: string | null; [k: string]: unknown };
 export type Vault = { version: number; data: VaultData | null; updatedAt: string | null };
@@ -214,6 +225,11 @@ export const api = {
   verifyPayment: (reference: string) => fn<{ status: string; tier?: PlanTier }>("POST", "/v1/billing/verify", { body: { reference }, auth: false }),
   cancelPlan: () => fn<{ plan: ServerPlan }>("POST", "/v1/billing/cancel"),
   manageBilling: () => fn<{ url: string }>("GET", "/v1/billing/manage"),
+
+  getMembership: () => fn<{ membership: Membership | null }>("GET", "/v1/membership").then((r) => r.membership),
+  claimMembership: () => fn<{ membership: Membership }>("POST", "/v1/membership").then((r) => r.membership),
+  setMembershipVisibility: (publicVerify: boolean) => fn<{ membership: Membership }>("PATCH", "/v1/membership", { body: { publicVerify } }).then((r) => r.membership),
+  verifyMember: (memberId: string) => fn<VerifiedMember>("GET", `/v1/verify/${encodeURIComponent(memberId)}`, { auth: false, timeoutMs: 10_000 }),
 
   fx: () => fn<{ base: "USD"; rates: Record<string, number>; source: string }>("GET", "/v1/fx", { auth: false, timeoutMs: 8000 }),
 };

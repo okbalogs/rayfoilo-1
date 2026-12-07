@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { uid } from "./allocation";
 import { useCloudSync } from "./sync";
+import { clearMembershipCache } from "./membership";
 import { api, hasSession, type ServerPlan, type ServerUser, type Session, type VaultData } from "./api";
 import { convert, type Currency } from "./currency";
 import type { Detected } from "./detect";
@@ -114,11 +115,13 @@ function useStoreImpl() {
       signOut(_opts: { local?: boolean } = {}) {
         void _opts;
         void api.signout().catch(() => {});
+        clearMembershipCache();
         localStorage.removeItem(KEY);
         setState({ ...initial, hydrated: true });
       },
       resetAll() {
         void api.signout().catch(() => {});
+        clearMembershipCache();
         localStorage.removeItem(KEY);
         setState({ ...initial, hydrated: true });
       },

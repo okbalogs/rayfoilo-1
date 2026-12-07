@@ -125,11 +125,44 @@ do $$ begin
   end;
 end $$;
 
+-- ---- memberships: made only by claim_membership() (service role), one per user, readable by its owner
+reset role;
+set local role service_role;
+do $$
+declare first_id text; again text;
+begin
+  select member_id into first_id from public.claim_membership('11111111-1111-4111-8111-111111111111', 'Junior');
+  assert first_id ~ '^RF-[0-9]{4}-[A-HJ-NP-Z2-9]{6}$', 'membership id format: ' || first_id;
+  select member_id into again from public.claim_membership('11111111-1111-4111-8111-111111111111', 'Senior');
+  assert again = first_id, 'claiming twice returns the same id';
+  assert (select count(*) from public.membership_history where user_id = '11111111-1111-4111-8111-111111111111') = 1, 'one history row from the claim';
+  perform public.claim_membership('22222222-2222-4222-8222-222222222222', 'Junior');
+  assert (select count(distinct member_id) from public.memberships) = 2, 'ids are unique';
+end $$;
+reset role;
+set local role authenticated;
+set local request.jwt.claim.sub = '22222222-2222-4222-8222-222222222222';
+set local request.jwt.claims = '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+do $$ begin
+  assert (select count(*) from public.memberships) = 1, 'members only see their own membership';
+  begin
+    perform public.claim_membership('22222222-2222-4222-8222-222222222222', 'Partner');
+    assert false, 'authenticated cannot make membership ids';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.memberships set member_id = 'RF-2026-AAAAAA';
+    assert false, 'authenticated cannot change membership ids';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 -- ---- deleting a user removes their data
 reset role;
 delete from auth.users where id = '11111111-1111-4111-8111-111111111111';
 do $$ begin
   assert (select count(*) from public.vaults) = 0 and (select count(*) from public.profiles where id = '11111111-1111-4111-8111-111111111111') = 0, 'cascade delete';
+  assert (select count(*) from public.memberships where user_id = '11111111-1111-4111-8111-111111111111') = 0, 'membership deleted with the user';
 end $$;
 
 rollback;
