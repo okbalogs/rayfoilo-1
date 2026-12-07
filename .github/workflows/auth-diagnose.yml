@@ -1,0 +1,81 @@
+name: Auth diagnose
+
+# Looks into sign-up problems on the live Supabase project without sending any email:
+# prints the auth settings that affect sign-up, tests the password rule, creates and
+# deletes a test user through the admin API (runs the new-user database trigger),
+# and prints recent auth and database errors from the project's logs (emails redacted).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "claude/**"]
+    paths: [".github/workflows/auth-diagnose.yml"]
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+    steps:
+      - name: Keys
+        run: |
+          ref=$(printf '%s' "$PROJECT_REF" | sed -E 's#^https?://##; s#\.supabase\.(co|com|in).*$##; s#/.*$##' | tr -d '[:space:]')
+          keys=$(curl -fsS "https://api.supabase.com/v1/projects/$ref/api-keys?reveal=true" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN")
+          anon=$(echo "$keys" | jq -r '([.[] | select(.type == "publishable")][0].api_key) // ([.[] | select(.name == "anon")][0].api_key)')
+          service=$(echo "$keys" | jq -r '([.[] | select(.name == "service_role")][0].api_key) // ([.[] | select(.type == "secret")][0].api_key)')
+          echo "::add-mask::$service"
+          { echo "REF=$ref"; echo "BASE=https://$ref.supabase.co"; echo "ANON=$anon"; echo "SERVICE=$service"; } >> "$GITHUB_ENV"
+
+      - name: Auth settings
+        run: |
+          curl -fsS "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{
+            disable_signup, external_email_enabled, mailer_autoconfirm, external_google_enabled,
+            site_url, uri_allow_list, password_min_length, password_required_characters,
+            custom_smtp: ((.smtp_host // "") != ""), smtp_sender: (.smtp_admin_email // null),
+            rate_limit_email_sent, rate_limit_verify, rate_limit_token_refresh,
+            security_captcha_enabled, hook_before_user_created_enabled: (.hook_before_user_created_enabled // null)
+          }'
+          echo "Public settings:"; curl -sS "$BASE/auth/v1/settings" -H "apikey: $ANON" | jq -c .
+
+      - name: Sign-up checks (no email sent)
+        run: |
+          auth=(-H "apikey: $SERVICE"); case "$SERVICE" in eyJ*) auth+=(-H "Authorization: Bearer $SERVICE") ;; esac
+          echo "=== Weak password is rejected before any email (expect 422 weak_password)"
+          curl -sS -X POST "$BASE/auth/v1/signup" -H "apikey: $ANON" -H "Content-Type: application/json" \
+            -d '{"email":"diag-weak@example.com","password":"password"}' | jq -c '{code: (.error_code // .code), msg: (.msg // .message)}'
+
+          echo "=== Create a user like sign-up does (admin generate_link, no email sent)"
+          email="diag-${GITHUB_RUN_ID}@example.com"
+          r=$(curl -sS -w '\n%{http_code}' -X POST "$BASE/auth/v1/admin/generate_link" "${auth[@]}" -H "Content-Type: application/json" \
+            -d "$(jq -n --arg e "$email" '{type: "signup", email: $e, password: "Diag-Passw0rd-\(now|floor)", data: {first_name: "Diag", last_name: "Test", phone: "08031234567"}}')")
+          code=$(echo "$r" | tail -1); body=$(echo "$r" | sed '$d')
+          echo "HTTP $code"; echo "$body" | jq -c '{id: (.id // .user.id), error: (.msg // .message // .error_description // null), code: (.error_code // .code // null)}'
+          uid=$(echo "$body" | jq -r '.id // .user.id // empty')
+          if [ -n "$uid" ]; then
+            echo "Profile row made by the trigger:"
+            curl -sS "$BASE/rest/v1/profiles?id=eq.$uid&select=*" "${auth[@]}" | jq -c .
+            curl -fsS -X DELETE "$BASE/auth/v1/admin/users/$uid" "${auth[@]}" -o /dev/null && echo "Test user deleted"
+          fi
+
+          echo "=== Users in the project"
+          curl -sS -D /tmp/h "$BASE/auth/v1/admin/users?per_page=50" "${auth[@]}" | jq -r '.users | "Total listed: \(length)", (.[] | "  \(.created_at[0:16])  confirmed=\(.email_confirmed_at != null)  providers=\(.app_metadata.providers // [] | join(","))")'
+
+      - name: Recent errors in the logs (last 24 h)
+        if: always()
+        run: |
+          end=$(date -u +%Y-%m-%dT%H:%M:%SZ); start=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          q() {
+            curl -sS -G "https://api.supabase.com/v1/projects/$REF/analytics/endpoints/logs.all" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+              --data-urlencode "sql=$1" --data-urlencode "iso_timestamp_start=$start" --data-urlencode "iso_timestamp_end=$end"
+          }
+          redact() { sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g'; }
+          echo "=== Auth log (sign-up related and errors)"
+          q "select timestamp, event_message from auth_logs where regexp_contains(event_message, '(?i)signup|error|fail|rate|smtp|mail') order by timestamp desc limit 60" \
+            | jq -r '.result[]? | "\(.timestamp / 1000000 | floor | todate)  \(.event_message[0:400])"' | redact
+          echo; echo "=== Database errors"
+          q "select timestamp, event_message from postgres_logs cross join unnest(metadata) as m cross join unnest(m.parsed) as p where p.error_severity in ('ERROR','FATAL') order by timestamp desc limit 30" \
+            | jq -r '.result[]? | "\(.timestamp / 1000000 | floor | todate)  \(.event_message[0:400])"' | redact
+          echo; echo "=== Edge Function errors"
+          q "select timestamp, event_message from function_logs cross join unnest(metadata) as m where m.level = 'error' order by timestamp desc limit 20" \
+            | jq -r '.result[]? | "\(.timestamp / 1000000 | floor | todate)  \(.event_message[0:300])"' | redact
