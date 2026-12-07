@@ -2,7 +2,7 @@
 
 import { Award as AwardIcon, CalendarCheck, Check, Flame, Lock, Share2, Sparkles, Target, Trophy, X } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { PageHead } from "@/components/app/Shell";
 import { StatTile } from "@/components/app/bits";
 import { Bar, Button, Card, chipCls, cn } from "@/components/ui";
@@ -29,6 +29,11 @@ import { useStore } from "@/lib/store";
 const RANK: Record<PlanTier, number> = { Junior: 0, Senior: 1, Manager: 2, Partner: 3 };
 const TABS = ["Journey", "Milestones", "Vault", "Wrapped", "Challenges"] as const;
 type Tab = (typeof TABS)[number];
+
+/** Today's start (local), read only in the browser: 0 while the page is pre-built. Stable within a day. */
+const noSubscribe = () => () => {};
+const today = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
+const useToday = () => useSyncExternalStore(noSubscribe, today, () => 0);
 
 const monthName = (m: string) => new Date(`${m}-15T12:00:00`).toLocaleDateString("en-NG", { month: "long", year: "numeric" });
 
@@ -106,14 +111,14 @@ export default function Achievements() {
   const [tab, setTab] = useState<Tab>("Journey");
   const rank = RANK[state.plan];
   const notify = (t: string) => actions.notify(t, "success");
-  const [now] = useState(() => Date.now());
+  const now = useToday();
 
   const data = useMemo(() => {
-    if (!acc) return null;
+    if (!acc || !now) return null;
     const days = activeDays(acc);
-    return { days, streak: currentStreak(days), best: longestStreak(days), badges: badges(acc), journey: journeyProgress(acc), challenge: challengeProgress(acc), months: recordedMonths(acc), score: disciplineScore(acc), pillars: pillars(acc) };
-  }, [acc]);
-  const [month, setMonth] = useState(monthKey(now));
+    return { days, streak: currentStreak(days, now), best: longestStreak(days), badges: badges(acc, now), journey: journeyProgress(acc, now), challenge: challengeProgress(acc, now), months: recordedMonths(acc), score: disciplineScore(acc), pillars: pillars(acc) };
+  }, [acc, now]);
+  const [month, setMonth] = useState("");
 
   if (!acc || !data) return null;
   const earned = data.badges.filter((b) => b.earned);
