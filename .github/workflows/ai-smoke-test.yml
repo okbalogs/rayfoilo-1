@@ -1,5 +1,5 @@
 name: AI smoke test
-# Run: 2026-12-07 RF master script, round 3
+# Run: 2026-12-07 RF master script, round 4
 
 # End-to-end check of the live AI features through the deployed `api` function:
 # creates a temporary confirmed test user, signs in, asks the planner (personal and
