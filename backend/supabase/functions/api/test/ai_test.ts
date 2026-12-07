@@ -107,6 +107,19 @@ Deno.test("Grok AI", async (s) => {
     assertMatch(second.messages.at(-1)!.content, /matches this JSON schema/);
   });
 
+  await s.step("a rate-limited Groq model falls back to the smaller one", async () => {
+    const r3 = setup({ XAI_API_KEY: "gsk_test" }, (c) => {
+      if (!c.url.includes("groq.com")) return undefined;
+      return (c.body as { model: string }).model === "openai/gpt-oss-120b"
+        ? { status: 429, json: { error: { message: "Rate limit reached", code: "rate_limit_exceeded" } } }
+        : { json: { choices: [{ message: { role: "assistant", content: JSON.stringify(coachAnswer) } }] } };
+    });
+    const { token } = r3.addUser("busy@example.com");
+    const r = await r3.req("POST", "/v1/ai/coach", { token, body: { message: "hi", snapshot } });
+    assertEquals(r.status, 200, JSON.stringify(r.json));
+    assertEquals(r3.calls.filter((c) => c.url.includes("groq.com")).map((c) => (c.body as { model: string }).model), ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
+  });
+
   await s.step("plan needs sign-in and valid input", async () => {
     assertEquals((await t.req("POST", "/v1/ai/plan", { body: { budget: 1, currency: "NGN", occupation: "x" } })).status, 401);
     const { token } = t.addUser("bad@example.com");

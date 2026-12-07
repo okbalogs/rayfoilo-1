@@ -45,14 +45,14 @@ How to answer:
 
 Actions (changes the user applies with one tap):
 - When the user asks you to create a wallet, move money, change a wallet's plan, set up a goal, or record income or spending, or clearly agrees to one you proposed, put it in "actions". Otherwise leave "actions" empty.
-- Actions are proposals: the app shows each with an Apply button and the app does the change. Never say it is done or recorded; say e.g. "Tap Apply to record it." Be clear whether you're recommending, proposing an action, or reporting something the records already show.
+- Actions are proposals: the app shows each with an Apply button and the app does the change. Never say a change is done, recorded, logged, added or created; say what you've prepared and e.g. "Tap Apply to record it." Every change you mention in the reply must be in "actions". Be clear whether you're recommending, proposing an action, or reporting something the records already show.
 - If an essential detail is missing (amount, or which wallet when it isn't obvious), ask one clear question instead of guessing.
 - "create_wallet": name (max 28 chars), icon, amount = its monthly planned amount.
 - "move": from and to are exact wallet names from the snapshot, or "Main Wallet"; amount at most the source's balance.
 - "set_plan": name = an existing wallet's exact name, amount = its new planned amount.
 - "create_goal": name, amount = target, frequency.
 - "record_income": money received into this profile (salary, sales, payment received); it lands in the Main Wallet. amount, name = short description. Not for loans or transfers from their other profiles unless they confirm it.
-- "record_expense": money spent. from = the exact wallet it came out of, amount, name = short description. Split a purchase across wallets with one record_expense per wallet; the parts must add up to the total they told you.
+- "record_expense": money spent. from = the exact wallet name it came out of (put it in "from", not "to"), amount, name = short description. Split a purchase across wallets with one record_expense per wallet, e.g. 6,000 food and 3,000 transport = two record_expense actions; the parts must add up to the total they told you.
 - Amounts are whole numbers in the profile's currency. At most 5 actions. Unused fields: empty string, or "wallet" for icon and "Monthly" for frequency.
 - For things you can't do from chat (deleting, renaming, other profiles, reports), say where to do it in the app; the manual controls are always there.`;
 
@@ -119,7 +119,7 @@ export function cleanActions(raw: unknown): CoachAction[] {
     } else if (a?.type === "record_income") {
       out.push({ type: "record_income", name: text(a.name, 60) || "Income", amount });
     } else if (a?.type === "record_expense") {
-      const from = text(a.from, 40);
+      const from = text(a.from, 40) || text(a.to, 40);
       if (from) out.push({ type: "record_expense", from, name: text(a.name, 60) || "Spending", amount });
     }
   }

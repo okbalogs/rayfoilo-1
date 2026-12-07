@@ -23,6 +23,8 @@ export function aiProvider(env: Deps["env"]) {
     name: groq ? "Groq" : "Grok",
     base: (env.XAI_API_BASE ?? (groq ? "https://api.groq.com/openai/v1" : "https://api.x.ai/v1")).replace(/\/$/, ""),
     model: env.XAI_MODEL ?? (groq ? "openai/gpt-oss-120b" : "grok-4-1-fast-non-reasoning"),
+    /** Groq rate-limits each model separately: when the main one is busy, a smaller one answers. */
+    fallbackModel: groq && !env.XAI_MODEL ? "openai/gpt-oss-20b" : null,
     /** gpt-oss on Groq reasons before answering: keep that short and leave room for the answer. */
     extra: groq ? { reasoning_effort: "low" } : {},
     tokenBonus: groq ? 1500 : 0,
@@ -41,13 +43,14 @@ export async function grokChat(
   const ai = aiProvider(env);
 
   let messages = opts.messages;
+  let model = ai.model;
   const call = (responseFormat: object | undefined) =>
     deps.fetch(`${ai.base}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       signal: AbortSignal.timeout(opts.timeoutMs ?? 25_000),
       body: JSON.stringify({
-        model: ai.model,
+        model,
         messages,
         temperature: opts.temperature ?? 0.4,
         max_tokens: (opts.maxTokens ?? 1500) + ai.tokenBonus,
@@ -60,6 +63,18 @@ export async function grokChat(
   let res: Response;
   try {
     res = await call(strict);
+    // Rate-limited: try the fallback model once, or wait briefly if the provider says it's short.
+    if (res.status === 429) {
+      const wait = Number(res.headers.get("retry-after"));
+      if (ai.fallbackModel) {
+        console.warn(`${ai.name}: ${model} is rate-limited, using ${ai.fallbackModel}`);
+        model = ai.fallbackModel;
+        res = await call(strict);
+      } else if (wait > 0 && wait <= 4) {
+        await new Promise((r) => setTimeout(r, wait * 1000));
+        res = await call(strict);
+      }
+    }
     // The model wrote JSON that didn't fit the schema exactly: ask once more in plain JSON mode,
     // with the schema spelled out. Our own validation runs on the answer either way.
     if (strict && res.status === 400) {

@@ -50,7 +50,7 @@ const SCHEMA = {
               type: "object",
               additionalProperties: false,
               required: ["name", "percent"],
-              properties: { name: { type: "string" }, percent: { type: "integer", description: "Share of the parent wallet." } },
+              properties: { name: { type: "string", description: "Max 22 characters, no brackets." }, percent: { type: "integer", description: "Share of the parent wallet." } },
             },
           },
         },
@@ -66,14 +66,14 @@ Recommend wallets from what the user actually does, their responsibilities and, 
 Rules:
 - 3 to 7 primary wallets; keep it practical, the user can add, rename and remove wallets later.
 - Percentages across wallets add up to exactly 100. They are shares of the budget the user gave, so ground them in what they told you (rent, family support, stock) and don't invent bills.
-- Give most wallets 2 to 4 sub-wallets that split it into concrete parts; their percents add up to 100 within the wallet.
+- Give most wallets 2 to 4 sub-wallets that split it into concrete parts; their percents add up to 100 within the wallet. Sub-wallet names: at most 22 characters, no brackets (e.g. "Electricity", not "Utilities (electricity, water)").
 - Include savings, reserves or an emergency buffer (at least 10% combined) unless the budget is extremely small; then explain the trade-off in the summary.
 - Names are short and human ("Rent & bills", not "Housing Expenditure Allocation").
 - Use local reality: transport, data and airtime, family responsibilities, generator fuel, school fees where relevant.
 - Students: feeding, transport, school fees and academic costs, books, accommodation, data, personal care, social life, savings or emergency fund, as relevant.
 - Employees: feeding, transport or fuel, rent, utilities, data, work costs, family responsibilities, health, savings, emergency fund, debt repayment where they mention debt.
 - Business profile: shape it to the business. E.g. a food or small chops business: ingredients, packaging, gas, staff, delivery, marketing, equipment, reserves, tax provision, owner's withdrawal; clothing: stock, suppliers, shipping, packaging, marketing, delivery; wigs and hair: stock, accessories, styling, packaging, marketing; POS: cash float, charges, agent costs, shop rent, equipment. Always include a business reserve or tax provision and an owner's withdrawal (owner's pay), and keep household spending out.
-- Several activities (e.g. employee and business owner): never mix salary, personal spending and business sales in one structure. Plan only the profile in the request; if it's a personal profile and they also run a business, keep business costs out and say in the summary that a separate Business profile keeps the two apart.
+- Several activities (e.g. employee and business owner): never mix salary, personal spending and business sales in one structure. Plan only the profile in the request; if it's a personal profile and they also run a business, keep business costs out and end the summary by suggesting they add a separate Business profile for it.
 - Personal profile that is not their first: shape it around its name and purpose (e.g. a wedding fund or a side hustle) rather than repeating a full household budget.
 - Use their other profiles to avoid duplicating wallets they already have, and mention in the summary how this one fits with them.
 - No specific investment, tax or legal advice and no product recommendations.
