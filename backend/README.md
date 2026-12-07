@@ -135,6 +135,24 @@ supabase functions deploy api --use-api
 
 Then set Site URL and the redirect URLs `<site>/signin` and `<site>/reset-password` in Authentication → URL Configuration.
 
+## Emails (Resend)
+
+Supabase's built-in mailer only delivers to your Supabase team's own addresses, 2 an hour, so
+sign-up confirmations and password resets go through [Resend](https://resend.com) instead.
+The deploy workflow sets it up, along with the branded templates in `templates/`:
+
+1. In Resend, add your domain under **Domains** and add the DNS records it shows at your domain
+   registrar; wait until it says *Verified*.
+2. Create an API key (**Sending access** is enough).
+3. In GitHub → Settings → Secrets and variables → Actions add:
+   - secret `RESEND_API_KEY`
+   - variable `EMAIL_FROM`, e.g. `no-reply@yourdomain.com` (must be on the verified domain)
+   - optional variable `EMAIL_FROM_NAME` (default `RAYFOLIO`)
+4. Push any change under `backend/supabase/` (or re-run the deploy) and check the
+   "Email sending" step.
+
+Without a verified domain Resend only delivers to your own Resend account email.
+
 ## Plans
 
 | Tier | Price / month | AI plans / day | Coach messages / day |
