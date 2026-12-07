@@ -68,6 +68,8 @@ export type Account = {
   /** What the user does (several allowed) and, for business owners, their business in their own words. */
   activities?: string[];
   businessType?: string;
+  /** Wallets put away: kept with their records, out of plans and the allocation limit. */
+  archived?: Wallet[];
   /** The AI coach conversation for this account, newest last (capped). */
   coach?: CoachMsg[];
   /** behaviour counters feeding the discipline score */

@@ -5,10 +5,13 @@ import { uid } from "./allocation";
 import { useCloudSync } from "./sync";
 import { clearMembershipCache } from "./membership";
 import { transferKind } from "./profiles";
+import { roomIn } from "./limits";
+import { money } from "./currency";
 
 export { transferKind };
 import { api, hasSession, type ServerPlan, type ServerUser, type Session, type VaultData } from "./api";
 import { convert, type Currency } from "./currency";
+import { PLANS } from "./plans";
 import type { Detected } from "./detect";
 import type { Account, CoachMsg, CoachSuggestion, Frequency, Notice, State, TxStatus, TxType, User, Wallet } from "./types";
 
@@ -37,6 +40,18 @@ type Mutator = (s: State) => void;
 function pushTx(acc: Account, t: { type: TxType; amount: number; label: string; walletId?: string; toWalletId?: string; status?: TxStatus; category?: string; linkId?: string }) {
   acc.seq += 1;
   acc.transactions.unshift({ id: uid("t"), seq: acc.seq, status: "Completed", ...t });
+}
+
+/** Tells the user why funding stopped at the plan's allocation limit. */
+function overLimit(s: State, acc: Account, room: number) {
+  const cap = PLANS.find((p) => p.tier === s.plan)?.cap ?? "";
+  notify(
+    s,
+    room > 0
+      ? `Only ${money(room, acc.currency)} more fits in your wallets on ${s.plan} (limit ${cap} across all profiles). Spend, move money back to the Main Wallet, archive a wallet or upgrade.`
+      : `Your wallets are at your ${s.plan} plan's ${cap} limit. Spend, move money back to the Main Wallet, archive a wallet or upgrade to fund more.`,
+    "warn",
+  );
 }
 
 function notify(s: State, text: string, tone: Notice["tone"] = "info") {
@@ -209,6 +224,8 @@ function useStoreImpl() {
         onActive((acc, s) => {
           const w = acc.wallets.find((x) => x.id === walletId);
           if (!w || amount <= 0 || amount > acc.main) return;
+          const room = roomIn(acc, s.accounts, s.plan);
+          if (amount > room) return overLimit(s, acc, room);
           acc.main -= amount;
           w.balance += amount;
           const sub = subId ? w.subwallets.find((x) => x.id === subId) : undefined;
@@ -221,16 +238,21 @@ function useStoreImpl() {
       fundAll() {
         onActive((acc, s) => {
           let moved = 0;
+          let room = roomIn(acc, s.accounts, s.plan);
+          let capped = false;
           for (const w of acc.wallets) {
             const need = Math.max(0, w.planned - w.balance);
-            const amt = Math.min(need, acc.main);
+            const amt = Math.min(need, acc.main, room);
+            if (need > 0 && amt < Math.min(need, acc.main)) capped = true;
             if (amt <= 0) continue;
+            room -= amt;
             acc.main -= amt;
             w.balance += amt;
             moved += amt;
             pushTx(acc, { type: "fund", amount: amt, label: `Funded ${w.name}`, walletId: w.id });
           }
           if (moved) notify(s, `Distributed funds across your wallets.`, "success");
+          if (capped) overLimit(s, acc, room);
         });
       },
       /** Record spending. Returns the overspend amount (0 if within limit). */
@@ -307,6 +329,26 @@ function useStoreImpl() {
         onActive((acc) => {
           const w = acc.wallets.find((x) => x.id === id);
           if (w) Object.assign(w, patch);
+        });
+      },
+      /** Puts a wallet away with its balance and records; it no longer counts toward the limit. */
+      archiveWallet(id: string) {
+        onActive((acc, s) => {
+          const w = acc.wallets.find((x) => x.id === id);
+          if (!w) return;
+          acc.wallets = acc.wallets.filter((x) => x.id !== id);
+          acc.archived = [...(acc.archived ?? []), w];
+          notify(s, `${w.name} archived. Its records are kept; restore it any time.`, "info");
+        });
+      },
+      restoreWallet(id: string) {
+        onActive((acc, s) => {
+          const w = acc.archived?.find((x) => x.id === id);
+          if (!w) return;
+          const room = roomIn(acc, s.accounts, s.plan);
+          if (Math.max(0, w.balance) > room) return overLimit(s, acc, room);
+          acc.archived = acc.archived!.filter((x) => x.id !== id);
+          acc.wallets.push(w);
         });
       },
       deleteWallet(id: string) {

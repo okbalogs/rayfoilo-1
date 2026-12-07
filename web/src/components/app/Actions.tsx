@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { Button, Field, ICONS, IconTile, Modal, chipCls, cn, inputCls } from "@/components/ui";
 import { CURRENCIES, money } from "@/lib/currency";
+import { roomIn } from "@/lib/limits";
 import { useStore } from "@/lib/store";
 import type { Frequency } from "@/lib/types";
 
@@ -280,6 +281,8 @@ function Move({ onClose, fromId }: { onClose: () => void; fromId?: string }) {
 
 function Fund({ onClose, walletId }: { onClose: () => void; walletId?: string }) {
   const { acc, actions, sym, fmt } = useAcc();
+  const { state } = useStore();
+  const room = roomIn(acc, state.accounts, state.plan);
   const [wid, setWid] = useState(walletId ?? acc.wallets.find((w) => w.balance < w.planned)?.id ?? acc.wallets[0]?.id ?? "");
   const w = acc.wallets.find((x) => x.id === wid);
   const need = w ? Math.max(0, w.planned - w.balance) : 0;
@@ -299,7 +302,12 @@ function Fund({ onClose, walletId }: { onClose: () => void; walletId?: string })
           <WalletPick value={wid} onChange={(id) => { setWid(id); const x = acc.wallets.find((y) => y.id === id); if (x) setAmt(Math.min(Math.max(0, x.planned - x.balance), acc.main)); }} />
         </Field>
         {acc.main <= 0 && <p className="rounded-xl bg-sun/40 px-4 py-3 text-sm font-medium text-ink-800">Your Main Wallet is empty. Add money first.</p>}
-        <Button type="submit" size="lg" className="w-full" disabled={!w || amt <= 0 || amt > acc.main}>
+        {amt > room && (
+          <p className="rounded-xl bg-sun/40 px-4 py-3 text-sm font-medium text-ink-800">
+            {room > 0 ? `Only ${fmt(room)} more fits in your wallets on the ${state.plan} plan.` : `Your wallets are at the ${state.plan} plan's limit.`} Spend, move money back to the Main Wallet, archive a wallet or upgrade.
+          </p>
+        )}
+        <Button type="submit" size="lg" className="w-full" disabled={!w || amt <= 0 || amt > acc.main || amt > room}>
           Fund {amt > 0 && fmt(amt)}
         </Button>
       </form>
