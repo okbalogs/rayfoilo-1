@@ -35,7 +35,7 @@ type Message = { role: "system" | "user" | "assistant"; content: string };
 
 export async function grokChat(
   deps: Deps,
-  opts: { messages: Message[]; schema?: { name: string; schema: object }; temperature?: number; maxTokens?: number; timeoutMs?: number },
+  opts: { messages: Message[]; schema?: { name: string; schema: object }; temperature?: number; maxTokens?: number; timeoutMs?: number; reasoning?: "low" | "medium" },
 ): Promise<string> {
   const { env } = deps;
   const key = env.XAI_API_KEY?.trim();
@@ -55,6 +55,7 @@ export async function grokChat(
         temperature: opts.temperature ?? 0.4,
         max_tokens: (opts.maxTokens ?? 1500) + ai.tokenBonus,
         ...ai.extra,
+        ...(opts.reasoning && "reasoning_effort" in ai.extra && { reasoning_effort: opts.reasoning }),
         ...(responseFormat && { response_format: responseFormat }),
       }),
     });

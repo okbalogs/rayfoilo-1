@@ -104,6 +104,7 @@ export default function Coach() {
                   </div>
                   {account && !!m.actions?.length && (
                     <div className="mt-2 space-y-2">
+                      {m.actions.some((a) => a.status === "pending") && <p className="px-1 text-xs text-fg-3">Suggested by RF. Nothing changes until you tap Apply.</p>}
                       {m.actions.map((sug, i) => {
                         const c = check(sug.action, account);
                         return (

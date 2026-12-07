@@ -139,6 +139,8 @@ export async function coachWithGrok(deps: Deps, input: { message: string; histor
     schema: { name: "coach_reply", schema: SCHEMA },
     temperature: 0.5,
     maxTokens: 900,
+    // A little more thinking keeps it to the rules (no "done" before Apply, no made-up screens).
+    reasoning: "medium",
   });
   let parsed: { reply?: unknown; actions?: unknown };
   try {
