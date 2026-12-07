@@ -18,6 +18,7 @@ export function memoryStore() {
   const deleted: string[] = [];
   const members = new Map<string, Membership>();
   const history = new Map<string, { tier: Tier; at: Date }[]>();
+  const fxSaved: Record<string, number>[] = [];
   let seq = 0;
   const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -76,6 +77,7 @@ export function memoryStore() {
     },
     tierHistory: async (id) => [...(history.get(id) ?? [])].reverse(),
     addTierHistory: async (id, tier) => void history.set(id, [...(history.get(id) ?? []), { tier, at: new Date() }]),
+    saveFxRates: async (r) => void fxSaved.push(r),
     takeAiQuota: async (id, kind) => {
       const k = `${id}:${kind}`;
       quota.set(k, (quota.get(k) ?? 0) + 1);
@@ -95,7 +97,7 @@ export function memoryStore() {
   };
   /** Starts a new rate-limit window for every key. */
   const resetLimits = () => limits.clear();
-  return { store, addUser, users, subs, payments, deleted, resetLimits, members };
+  return { store, addUser, users, subs, payments, deleted, resetLimits, members, fxSaved };
 }
 
 export function setup(envOverrides: Record<string, string> = {}, ...handlers: Handler[]) {

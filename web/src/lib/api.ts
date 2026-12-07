@@ -212,7 +212,9 @@ export const api = {
       if (error.code === "28000" || error.code === "42501") throw new ApiError("Your session has ended. Sign in again.", 401, "session_expired");
       throw new ApiError(error.message, 400, error.code || "db_error");
     }
-    const res = r as { ok: boolean; version: number; data?: VaultData; updatedAt?: string };
+    const res = r as { ok: boolean; version: number; data?: VaultData; updatedAt?: string; reason?: string; tier?: PlanTier };
+    if (!res.ok && res.reason === "allocation_limit")
+      throw new ApiError("That change goes over your plan's allocation limit.", 409, "allocation_limit", { version: res.version, data: res.data ?? null, tier: res.tier });
     if (!res.ok) throw new ApiError("Your data changed on another device.", 409, "version_conflict", { version: res.version, data: res.data ?? null });
     return { version: res.version };
   },

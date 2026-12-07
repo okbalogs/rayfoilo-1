@@ -52,6 +52,9 @@ export interface Store {
   tierHistory(userId: string): Promise<{ tier: Tier; at: Date }[]>;
   addTierHistory(userId: string, tier: Tier): Promise<void>;
 
+  /** Stores live exchange rates (units per 1 USD) for the database's allocation-limit check. */
+  saveFxRates(rates: Record<string, number>): Promise<void>;
+
   /** Counts one AI request today and returns today's count. */
   takeAiQuota(userId: string, kind: "plan" | "coach"): Promise<number>;
   /** Counts one hit for `key` in the current window; returns the hits so far. */

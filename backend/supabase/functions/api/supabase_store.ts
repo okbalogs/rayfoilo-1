@@ -140,6 +140,9 @@ export function supabaseStore(env: Env): Store {
     async addTierHistory(userId, tier) {
       check(await admin.from("membership_history").insert({ user_id: userId, tier }), "addTierHistory");
     },
+    async saveFxRates(rates) {
+      check(await admin.rpc("set_fx_rates", { p_rates: rates }), "set_fx_rates");
+    },
     async takeAiQuota(userId, kind) {
       return check(await admin.rpc("take_ai_quota", { p_user: userId, p_kind: kind }), "take_ai_quota") as number;
     },

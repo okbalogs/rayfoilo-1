@@ -51,6 +51,12 @@ export function useCloudSync() {
       if (e instanceof ApiError && e.code === "version_conflict") {
         actions.applyRemote((e.extra.data as VaultData) ?? { accounts: [], activeId: null }, Number(e.extra.version) || 0);
         actions.notify("Updated with changes from your other device.", "info");
+      } else if (e instanceof ApiError && e.code === "allocation_limit") {
+        // The server refused wallet money beyond the plan's limit (this device had an out-of-date plan,
+        // or was changed): go back to the saved copy and pick up the current plan.
+        actions.applyRemote((e.extra.data as VaultData) ?? { accounts: [], activeId: null }, Number(e.extra.version) || 0);
+        actions.notify(`Your ${String(e.extra.tier ?? "current")} plan's allocation limit stopped the last change to your wallets, so your last saved records were restored. Upgrade to put more into wallets.`, "warn");
+        api.me().then((me) => actions.setBilling(me.plan)).catch(() => {});
       } else if (!onAuthError(e)) console.warn("Sync push failed; will retry", e);
     } finally {
       busy.current = false;
