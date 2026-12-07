@@ -1,4 +1,5 @@
 name: AI smoke test
+# Run: 2026-12-07 retry check
 
 # End-to-end check of the live AI features through the deployed `api` function:
 # creates a temporary confirmed test user, signs in, asks the planner (personal and
