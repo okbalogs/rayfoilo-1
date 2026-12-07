@@ -26,6 +26,7 @@ import {
   TrendingUp,
   Wallet,
   X,
+  Trophy,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActionsProvider, useActions } from "@/components/app/Actions";
@@ -45,6 +46,7 @@ const NAV = [
   { href: "/app/income", label: "Income", icon: TrendingUp },
   { href: "/app/exchange", label: "Exchange", icon: ArrowLeftRight },
   { href: "/app/insights", label: "Insights", icon: LineChart },
+  { href: "/app/achievements", label: "Achievements", icon: Trophy },
   { href: "/app/coach", label: "AI Coach", icon: Bot },
   { href: "/app/membership", label: "Membership", icon: IdCard },
   { href: "/app/settings", label: "Settings", icon: Settings },

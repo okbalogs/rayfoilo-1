@@ -40,6 +40,8 @@ export type Transaction = {
   status: TxStatus;
   /** Both sides of a transfer between profiles share this id. */
   linkId?: string;
+  /** When it was recorded (ms). Older records have none; streaks, the Journey and Wrapped use only dated ones. */
+  at?: number;
 };
 
 export type Frequency = "Weekly" | "Bi-Weekly" | "Monthly" | "Milestone Pace";
@@ -72,6 +74,12 @@ export type Account = {
   archived?: Wallet[];
   /** The AI coach conversation for this account, newest last (capped). */
   coach?: CoachMsg[];
+  /** When the profile was created (ms); missing on older profiles. */
+  createdAt?: number;
+  /** The 30-Day Money Discipline Journey, once started. */
+  journey?: { startedAt: number };
+  /** The plan challenge the user joined (Mastermind: Manager, Legacy: Partner). */
+  challenge?: { kind: "mastermind" | "legacy"; startedAt: number };
   /** behaviour counters feeding the discipline score */
   stats: { reallocations: number; exceptions: number; overspends: number; planAdjusts: number };
 };

@@ -39,7 +39,7 @@ type Mutator = (s: State) => void;
 
 function pushTx(acc: Account, t: { type: TxType; amount: number; label: string; walletId?: string; toWalletId?: string; status?: TxStatus; category?: string; linkId?: string }) {
   acc.seq += 1;
-  acc.transactions.unshift({ id: uid("t"), seq: acc.seq, status: "Completed", ...t });
+  acc.transactions.unshift({ id: uid("t"), seq: acc.seq, status: "Completed", at: Date.now(), ...t });
 }
 
 /** Tells the user why funding stopped at the plan's allocation limit. */
@@ -169,6 +169,7 @@ function useStoreImpl() {
             goals: [],
             transactions: [],
             seq: 0,
+            createdAt: Date.now(),
             stats: { reallocations: 0, exceptions: 0, overspends: 0, planAdjusts: 0 },
           });
           s.activeId = id;
@@ -194,6 +195,20 @@ function useStoreImpl() {
         update((s) => {
           const acc = s.accounts.find((a) => a.id === accountId);
           if (acc) acc.coach = [];
+        });
+      },
+      /** Starts (or restarts) the 30-Day Money Discipline Journey on the active profile. */
+      startJourney() {
+        update((s) => {
+          const acc = s.accounts.find((a) => a.id === s.activeId);
+          if (acc) acc.journey = { startedAt: Date.now() };
+        });
+      },
+      /** Joins the plan's challenge on the active profile, or leaves it (null). */
+      setChallenge(kind: "mastermind" | "legacy" | null) {
+        update((s) => {
+          const acc = s.accounts.find((a) => a.id === s.activeId);
+          if (acc) acc.challenge = kind ? { kind, startedAt: Date.now() } : undefined;
         });
       },
       switchAccount(id: string) {
