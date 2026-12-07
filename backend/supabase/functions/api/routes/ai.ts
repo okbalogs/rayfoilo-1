@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AppEnv } from "../context.ts";
 import type { Store } from "../store.ts";
 import { requireUser } from "../lib/auth.ts";
+import { rateLimit } from "../lib/ratelimit.ts";
 import { ApiError } from "../lib/errors.ts";
 import { body } from "../lib/validate.ts";
 import { coachWithGrok } from "../services/coach.ts";
@@ -20,6 +21,20 @@ const PlanReq = z.object({
   occupation: str(80).min(1),
   context: z.array(str(80)).max(12).optional(),
   notes: str(500).optional(),
+  account: z.object({ name: str(60), kind: z.enum(["Personal", "Business"]) }).optional(),
+  otherAccounts: z
+    .array(
+      z.object({
+        name: str(60),
+        kind: z.enum(["Personal", "Business"]),
+        occupation: str(80),
+        currency: z.string().regex(/^[A-Z]{3}$/),
+        budget: money,
+        wallets: z.array(str(40)).max(12),
+      }),
+    )
+    .max(8)
+    .optional(),
 });
 
 const CoachReq = z.object({
@@ -55,7 +70,8 @@ async function quota(store: Store, userId: string, kind: "plan" | "coach", limit
 
 export const ai = new Hono<AppEnv>()
   .use(requireUser)
-  .post("/plan", async (c) => {
+  // Short bursts on top of the daily limits keep scripted abuse (and AI costs) in check.
+  .post("/plan", rateLimit("ai-plan", 6, 60, "user"), async (c) => {
     const input = await body(c, PlanReq);
     const { store } = c.var.deps;
     const { tier } = await planOf(store, c.var.user.id);
@@ -64,11 +80,11 @@ export const ai = new Hono<AppEnv>()
     return c.json(plan);
   })
 
-  .post("/coach", async (c) => {
+  .post("/coach", rateLimit("ai-coach", 12, 60, "user"), async (c) => {
     const input = await body(c, CoachReq);
     const { store } = c.var.deps;
     const [{ tier }, profile] = await Promise.all([planOf(store, c.var.user.id), store.getProfile(c.var.user.id)]);
     const q = await quota(store, c.var.user.id, "coach", AI_LIMITS[tier].coach);
-    const reply = await coachWithGrok(c.var.deps, { ...input, firstName: profile?.firstName || "there" }).catch(aiFailure);
-    return c.json({ reply, remaining: Math.max(0, q.limit - q.used) });
+    const { reply, actions } = await coachWithGrok(c.var.deps, { ...input, firstName: profile?.firstName || "there" }).catch(aiFailure);
+    return c.json({ reply, actions, remaining: Math.max(0, q.limit - q.used) });
   });

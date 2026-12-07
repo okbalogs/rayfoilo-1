@@ -17,6 +17,10 @@ export type PlanRequest = {
   context?: string[];
   /** Free text from the user. */
   notes?: string;
+  /** The account being planned. */
+  account?: { name: string; kind: "Personal" | "Business" };
+  /** The user's existing accounts, so a new plan complements them. */
+  otherAccounts?: { name: string; kind: "Personal" | "Business"; occupation: string; currency: string; budget: number; wallets: string[] }[];
 };
 
 export type PlanResult = { wallets: Wallet[]; summary: string; source: "ai" | "offline"; reason?: string };

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { AuthShell } from "@/components/AuthShell";
+import { GoogleButton } from "@/components/GoogleButton";
 import { Button, Field, inputCls } from "@/components/ui";
 import { api, ApiError, type Session } from "@/lib/api";
 import { useStore } from "@/lib/store";
@@ -70,7 +71,10 @@ export default function SignIn() {
       <div className="mb-3 self-start rounded-full bg-mint-surface px-3 py-1 text-sm font-semibold text-ink-800">Welcome back</div>
       <h2 className="heading text-[2.4rem] leading-none sm:text-5xl">Log in</h2>
       <p className="mt-2 text-fg-2">Your wallets have been waiting. Quietly, as promised.</p>
-      <form onSubmit={submit} className="mt-8 space-y-5">
+      <div className="mt-8 space-y-5">
+        <GoogleButton onSession={finish} onError={setErr} />
+      </div>
+      <form onSubmit={submit} className="mt-5 space-y-5">
         <Field label="Email address">
           <input className={inputCls} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
         </Field>

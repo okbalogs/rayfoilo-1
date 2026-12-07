@@ -311,7 +311,7 @@ export function Footer() {
             {[
               ["Product", [["How it works", "#how"], ["Discipline Score", "#score"], ["Pricing", "#pricing"]]],
               ["Account", [["Create account", "/signup"], ["Log in", "/signin"], ["Dashboard", "/app"]]],
-              ["Help", [["FAQ", "#faq"]]],
+              ["Help", [["FAQ", "#faq"], ["Terms of Service", "/terms"], ["Privacy Policy", "/privacy"]]],
             ].map(([h, links]) => (
               <div key={h as string}>
                 <div className="text-sm font-semibold text-fg-dim">{h as string}</div>

@@ -14,8 +14,8 @@ import { PLANS } from "@/lib/plans";
 import { useStore } from "@/lib/store";
 import type { Account, Wallet } from "@/lib/types";
 
-type Step = "budget" | "occupation" | "context" | "thinking" | "review" | "validate" | "plan";
-const STAGE: Record<Step, number> = { budget: 2, occupation: 2, context: 2, thinking: 2, review: 3, validate: 4, plan: 5 };
+type Step = "account" | "budget" | "occupation" | "context" | "thinking" | "review" | "validate" | "plan";
+const STAGE: Record<Step, number> = { account: 1, budget: 2, occupation: 2, context: 2, thinking: 2, review: 3, validate: 4, plan: 5 };
 const STAGE_NAME = ["", "Account", "AI allocation", "Plan review", "Validation", "Plan setup", "Dashboard"];
 
 const ease = [0.16, 1, 0.3, 1] as const;
@@ -25,7 +25,9 @@ const CONTEXT_CHIPS = ["Pays rent", "Supports family", "Has children in school",
 export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
   const router = useRouter();
   const { state, actions } = useStore();
-  const [step, setStep] = useState<Step>("budget");
+  // An extra account starts from what the user already told us for their first one.
+  const main = addAccount ? state.accounts[0] : undefined;
+  const [step, setStep] = useState<Step>(addAccount ? "account" : "budget");
   const [budget, setBudget] = useState<number>(0);
   const [occupation, setOccupation] = useState("");
   const [wallets, setWallets] = useState<Wallet[]>([]);
@@ -45,7 +47,17 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
     if (step !== "thinking") return;
     let live = true;
     const minWait = new Promise((r) => setTimeout(r, 1400));
-    Promise.all([planWithAI({ budget, currency, occupation: occupation.trim(), context, notes: notes.trim() }), minWait]).then(([res]) => {
+    const request = {
+      budget,
+      currency,
+      occupation: occupation.trim(),
+      context,
+      notes: notes.trim(),
+      account: { name: name.trim() || (kind === "Business" ? "Business" : "Personal"), kind },
+      // The user's other accounts, so the new plan complements them instead of repeating them.
+      otherAccounts: state.accounts.slice(0, 8).map((a) => ({ name: a.name, kind: a.kind, occupation: a.occupation, currency: a.currency, budget: a.budget, wallets: a.wallets.slice(0, 12).map((w) => w.name) })),
+    };
+    Promise.all([planWithAI(request), minWait]).then(([res]) => {
       if (!live) return;
       const { wallets: ws, ...meta } = res;
       setWallets(ws);
@@ -55,7 +67,8 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
     return () => {
       live = false;
     };
-  }, [step, budget, currency, occupation, context, notes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per "thinking" step with the answers so far
+  }, [step]);
 
   const v = useMemo(() => validatePlan(budget, wallets), [budget, wallets]);
   const sym = CURRENCIES[currency].symbol;
@@ -71,6 +84,8 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
       occupation: occupation.trim() || "Custom",
       budget,
       wallets,
+      context,
+      notes: notes.trim(),
     });
     if (!needsPayment) return router.push("/app");
     // The account is saved; now pay for the plan on Paystack.
@@ -84,7 +99,7 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
   }
 
   const stage = STAGE[step];
-  const back = { budget: null, occupation: "budget", context: "occupation", thinking: null, review: "context", validate: "review", plan: "validate" }[step] as Step | null;
+  const back = { account: null, budget: addAccount ? "account" : null, occupation: "budget", context: "occupation", thinking: null, review: "context", validate: "review", plan: "validate" }[step] as Step | null;
 
   return (
     <div className="min-h-dvh bg-paper text-fg">
@@ -116,6 +131,46 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
 
       <main className="mx-auto max-w-5xl px-4 pb-36 sm:px-6 sm:pb-24">
         <AnimatePresence mode="wait">
+          {step === "account" && (
+            <Panel key="account">
+              <Kicker>New account</Kicker>
+              <H>What is this account for?</H>
+              <p className="mt-3 max-w-xl text-fg-2">RF AI plans it around this, alongside what you told us for {main ? <span className="font-semibold text-fg">{main.name}</span> : "your first account"}.</p>
+              <form
+                id="f-account"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  // Start from the answers given for the first account (all still editable).
+                  if (main) {
+                    if (!occupation && main.occupation !== "Custom") setOccupation(main.occupation);
+                    if (!context.length && main.context?.length) setContext(main.context);
+                    if (!notes && main.notes) setNotes(main.notes);
+                    if (currency === "NGN") setCurrency(main.currency);
+                  }
+                  setStep("budget");
+                }}
+                className="mt-8 grid max-w-2xl gap-5"
+              >
+                <div role="group" aria-label="Account type" className="grid grid-cols-2 gap-2">
+                  {(["Personal", "Business"] as const).map((k) => (
+                    <button type="button" key={k} onClick={() => setKind(k)} className={cn("h-14 rounded-2xl border-2 text-base font-semibold transition", kind === k ? "border-ink-800 bg-ink-800 text-white" : "border-ink-800/10 bg-white")}>
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                <label className="block">
+                  <span className="mb-2 block text-sm font-semibold">Account name</span>
+                  <input autoFocus value={name} onChange={(e) => setName(e.target.value.slice(0, 40))} placeholder={kind === "Business" ? "e.g. Ada's Fabrics" : "e.g. Wedding fund, Side hustle"} className={inputCls} />
+                </label>
+              </form>
+              <Footer>
+                <Button size="lg" variant="dark" type="submit" form="f-account" className="w-full sm:w-auto">
+                  Continue <ArrowRight size={18} />
+                </Button>
+              </Footer>
+            </Panel>
+          )}
+
           {step === "budget" && (
             <Panel key="budget">
               <Kicker>Question 1 of 2</Kicker>
@@ -266,9 +321,10 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
                     {ai.source === "ai" ? <Sparkles size={17} /> : <WifiOff size={17} />}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-semibold">{ai.source === "ai" ? "Designed by RF AI · Grok" : "Offline plan"}</div>
+                    <div className="text-sm font-semibold">{ai.source === "ai" ? "Designed by RF AI" : "Offline plan"}</div>
                     <p className={cn("mt-0.5 text-sm", ai.source === "ai" ? "text-white/80" : "text-ink-800/80")}>
                       {ai.source === "ai" ? ai.summary || "Built around your occupation and what you told us." : "The AI planner isn't available right now, so this plan uses RAYFOLIO's built-in blueprint for your occupation. You can still edit everything."}
+                      {ai.source === "offline" && ai.reason && <span className="mt-1 block text-xs text-ink-800/60">Reason: {ai.reason}</span>}
                     </p>
                     {ai.source === "offline" && (
                       <button onClick={() => setStep("thinking")} className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full bg-ink-800 px-4 text-sm font-semibold text-white">

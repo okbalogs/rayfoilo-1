@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { AuthShell } from "@/components/AuthShell";
 import { Button, Field, inputCls } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
+import { PASSWORD_HINT, passwordProblem } from "@/lib/password";
 import { useStore } from "@/lib/store";
 import { supabase } from "@/lib/supabase";
 
@@ -32,7 +33,8 @@ export default function ResetPassword() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (password.length < 8) return setErr("Use a password of at least 8 characters.");
+    const problem = passwordProblem(password);
+    if (problem) return setErr(problem);
     if (password !== confirm) return setErr("Passwords don't match.");
     setErr("");
     setBusy(true);
@@ -59,7 +61,7 @@ export default function ResetPassword() {
         </>
       ) : (
         <form onSubmit={submit} className="mt-8 space-y-5">
-          <Field label="New password">
+          <Field label="New password" hint={PASSWORD_HINT}>
             <input className={inputCls} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
           </Field>
           <Field label="Confirm new password">

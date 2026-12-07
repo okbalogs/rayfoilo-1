@@ -135,7 +135,7 @@ function useStoreImpl() {
       notify(text: string, tone: Notice["tone"] = "info") {
         update((s) => notify(s, text, tone));
       },
-      createAccount(input: { name: string; kind: Account["kind"]; currency: Currency; occupation: string; budget: number; wallets: Wallet[] }) {
+      createAccount(input: { name: string; kind: Account["kind"]; currency: Currency; occupation: string; budget: number; wallets: Wallet[]; context?: string[]; notes?: string }) {
         const id = uid("acc");
         update((s) => {
           s.accounts.push({
@@ -257,6 +257,16 @@ function useStoreImpl() {
           t.balance += amount;
           acc.stats.reallocations += 1;
           pushTx(acc, { type: "move", amount, label: `${f.name} → ${t.name}`, walletId: fromId, toWalletId: toId });
+        });
+      },
+      /** Send money from a wallet back to the Main Wallet. */
+      unfund(walletId: string, amount: number) {
+        onActive((acc) => {
+          const w = acc.wallets.find((x) => x.id === walletId);
+          if (!w || amount <= 0 || amount > w.balance) return;
+          w.balance -= amount;
+          acc.main += amount;
+          pushTx(acc, { type: "move", amount, label: `${w.name} → Main Wallet`, walletId });
         });
       },
       addWallet(w: Omit<Wallet, "id" | "balance" | "subwallets">) {

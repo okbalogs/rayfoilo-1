@@ -37,3 +37,12 @@ Deno.test("CORS: the site and the Android app, nobody else", async () => {
   assertEquals((await pre("https://localhost")).headers.get("access-control-allow-origin"), "https://localhost");
   assertEquals((await pre("https://evil.example")).headers.get("access-control-allow-origin"), null);
 });
+
+Deno.test("me: a Google-only user (no password) deletes the account by typing DELETE", async () => {
+  const t = setup();
+  const { id, token } = t.addUser("g@example.com", "Gina", null);
+  assertEquals((await t.req("DELETE", "/v1/me", { token, body: {} })).json.error.code, "confirm_required");
+  assertEquals((await t.req("DELETE", "/v1/me", { token, body: { password: "anything" } })).json.error.code, "confirm_required");
+  assertEquals((await t.req("DELETE", "/v1/me", { token, body: { confirm: "delete" } })).status, 204);
+  assertEquals(t.deleted, [id]);
+});

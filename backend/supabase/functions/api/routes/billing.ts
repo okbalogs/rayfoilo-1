@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../context.ts";
 import { requireUser } from "../lib/auth.ts";
+import { rateLimit } from "../lib/ratelimit.ts";
 import { sha256 } from "../lib/crypto.ts";
 import { ApiError } from "../lib/errors.ts";
 import { body } from "../lib/validate.ts";
@@ -23,7 +24,7 @@ export const billing = new Hono<AppEnv>()
   )
 
   /** Starts a Paystack checkout for a monthly plan. The app opens `authorizationUrl`. */
-  .post("/checkout", requireUser, async (c) => {
+  .post("/checkout", requireUser, rateLimit("checkout", 10, 600, "user"), async (c) => {
     const input = await body(c, z.object({ tier: z.enum(PAID_TIERS as [string, ...string[]]), callbackUrl: z.string().url().optional() }));
     const tier = input.tier as (typeof PAID_TIERS)[number];
     const { store, env } = c.var.deps;
@@ -48,7 +49,7 @@ export const billing = new Hono<AppEnv>()
    * browser that finishes checkout may not be signed in (e.g. the app opened the
    * system browser). It only ever confirms our own references with Paystack.
    */
-  .post("/verify", async (c) => {
+  .post("/verify", rateLimit("verify", 30, 60), async (c) => {
     const { reference } = await body(c, z.object({ reference: z.string().regex(/^rf_[a-f0-9]{32}$/) }));
     const { store } = c.var.deps;
     const payment = await store.getPayment(reference);
@@ -66,7 +67,7 @@ export const billing = new Hono<AppEnv>()
   })
 
   /** Stops renewal. The plan stays until the end of the paid month. */
-  .post("/cancel", requireUser, async (c) => {
+  .post("/cancel", requireUser, rateLimit("cancel", 10, 600, "user"), async (c) => {
     const { store } = c.var.deps;
     const sub = await store.getSubscription(c.var.user.id);
     if (!sub?.subscriptionCode || !sub.emailToken || (sub.status !== "active" && sub.status !== "attention")) throw new ApiError(409, "no_subscription", "You don't have a plan that renews.");
@@ -76,7 +77,7 @@ export const billing = new Hono<AppEnv>()
   })
 
   /** A Paystack page where the customer can update their card. */
-  .get("/manage", requireUser, async (c) => {
+  .get("/manage", requireUser, rateLimit("manage", 20, 600, "user"), async (c) => {
     const sub = await c.var.deps.store.getSubscription(c.var.user.id);
     if (!sub?.subscriptionCode) throw new ApiError(409, "no_subscription", "You don't have a paid plan.");
     const { link } = await paystack(c.var.deps).manageLink(sub.subscriptionCode);
