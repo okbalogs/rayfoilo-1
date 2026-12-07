@@ -1,5 +1,5 @@
 name: AI smoke test
-# Run: 2026-12-07 RF master script
+# Run: 2026-12-07 RF master script, round 2
 
 # End-to-end check of the live AI features through the deployed `api` function:
 # creates a temporary confirmed test user, signs in, asks the planner (personal and
@@ -43,6 +43,7 @@ jobs:
       - name: Ask the AI
         run: |
           api() { # method path body
+            sleep 4 # space requests out like a real user, so this tests answers, not the free plan's per-minute limit
             local start=$(date +%s.%N)
             local data=(); [ -n "${3:-}" ] && data=(-d "$3")
             code=$(curl -sS -o /tmp/r.json -w '%{http_code}' -X "$1" "$BASE/functions/v1/api$2" -H "apikey: $ANON" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" "${data[@]}")
