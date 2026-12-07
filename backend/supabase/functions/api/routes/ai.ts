@@ -10,7 +10,7 @@ import { coachWithGrok } from "../services/coach.ts";
 import { planOf } from "../services/entitlements.ts";
 import { AiError } from "../services/grok.ts";
 import { planWithGrok } from "../services/planner.ts";
-import { AI_LIMITS } from "../services/plans.ts";
+import { AI_LIMITS, BUDGET_CAP } from "../services/plans.ts";
 
 const money = z.number().finite().min(0).max(1e12);
 const str = (max: number) => z.string().trim().max(max);
@@ -19,6 +19,8 @@ const PlanReq = z.object({
   budget: z.number().finite().positive().max(1e11),
   currency: z.string().regex(/^[A-Z]{3}$/),
   occupation: str(80).min(1),
+  activities: z.array(str(40)).max(13).optional(),
+  businessType: str(160).optional(),
   context: z.array(str(80)).max(12).optional(),
   notes: str(500).optional(),
   account: z.object({ name: str(60), kind: z.enum(["Personal", "Business"]) }).optional(),
@@ -51,6 +53,8 @@ const CoachReq = z.object({
     wallets: z.array(z.object({ name: str(40), planned: money, balance: z.number().finite() })).max(40),
     goals: z.array(z.object({ name: str(40), target: money, saved: money, frequency: str(20) })).max(20),
     spendingByCategory: z.array(z.object({ category: str(40), amount: money })).max(20),
+    kind: z.enum(["Personal", "Business"]).optional(),
+    otherProfiles: z.array(z.object({ name: str(60), kind: z.enum(["Personal", "Business"]) })).max(10).optional(),
   }),
 });
 
@@ -85,6 +89,8 @@ export const ai = new Hono<AppEnv>()
     const { store } = c.var.deps;
     const [{ tier }, profile] = await Promise.all([planOf(store, c.var.user.id), store.getProfile(c.var.user.id)]);
     const q = await quota(store, c.var.user.id, "coach", AI_LIMITS[tier].coach);
-    const { reply, actions } = await coachWithGrok(c.var.deps, { ...input, firstName: profile?.firstName || "there" }).catch(aiFailure);
+    const cap = BUDGET_CAP[tier];
+    const plan = { tier, allocationLimit: Number.isFinite(cap) ? cap : null };
+    const { reply, actions } = await coachWithGrok(c.var.deps, { ...input, firstName: profile?.firstName || "there", plan }).catch(aiFailure);
     return c.json({ reply, actions, remaining: Math.max(0, q.limit - q.used) });
   });

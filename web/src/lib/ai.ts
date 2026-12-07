@@ -13,6 +13,8 @@ export type PlanRequest = {
   budget: number;
   currency: Currency;
   occupation: string;
+  activities?: string[];
+  businessType?: string;
   /** Quick facts picked from chips, e.g. "Pays rent", "Supports family". */
   context?: string[];
   /** Free text from the user. */

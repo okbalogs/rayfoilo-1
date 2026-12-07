@@ -11,7 +11,9 @@ export type CoachAction =
   | { type: "create_wallet"; name: string; icon: string; amount: number }
   | { type: "move"; from: string; to: string; amount: number }
   | { type: "set_plan"; name: string; amount: number }
-  | { type: "create_goal"; name: string; amount: number; frequency: Frequency };
+  | { type: "create_goal"; name: string; amount: number; frequency: Frequency }
+  | { type: "record_income"; name: string; amount: number }
+  | { type: "record_expense"; from: string; name: string; amount: number };
 
 export const MAIN = "Main Wallet";
 
@@ -22,6 +24,8 @@ type Store = {
   addWallet: (w: { name: string; icon: string; color: string; planned: number }) => void;
   updateWallet: (id: string, patch: { planned: number }) => void;
   addGoal: (g: { name: string; icon: string; target: number; frequency: Frequency }) => void;
+  deposit: (amount: number, label?: string) => void;
+  spend: (walletId: string, amount: number, label: string) => number;
 };
 
 const norm = (s: string) => s.trim().toLowerCase();
@@ -65,6 +69,18 @@ export function check(a: CoachAction, acc: Account): Checked {
       const detail = `Target ${m(a.amount)} · ${a.frequency}`;
       if (acc.goals.some((g) => norm(g.name) === norm(a.name))) return { label, detail, error: "A goal with this name already exists." };
       return { label, detail, run: (s) => s.addGoal({ name: a.name, icon: "target", target: a.amount, frequency: a.frequency }) };
+    }
+    case "record_income": {
+      return { label: `Record income ${m(a.amount)}`, detail: `${a.name} → ${MAIN}`, run: (s) => s.deposit(a.amount, a.name) };
+    }
+    case "record_expense": {
+      const w = find(acc, a.from);
+      const label = `Record spending ${m(a.amount)}`;
+      const detail = `${a.name} · from ${w?.name ?? a.from}`;
+      if (!w) return { label, detail, error: `No wallet called "${a.from}".` };
+      // Spending past the balance is allowed: it shows up as an overspend to resolve, like a manual entry.
+      const over = a.amount > w.balance ? ` (${m(a.amount - Math.max(0, w.balance))} over plan)` : "";
+      return { label, detail: detail + over, run: (s) => void s.spend(w.id, a.amount, a.name) };
     }
   }
 }

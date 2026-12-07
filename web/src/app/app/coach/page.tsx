@@ -54,7 +54,7 @@ export default function Coach() {
     setInput("");
     setTyping(true);
     void api
-      .aiCoach({ message: t, history, snapshot: coachSnapshot(account) })
+      .aiCoach({ message: t, history, snapshot: coachSnapshot(account, state.accounts) })
       .then((r) => ({ text: r.reply, actions: (r.actions ?? []).map((action) => ({ action, status: "pending" as const })) }))
       .catch((e) => ({
         // Over the daily limit: say so. Anything else: the built-in coach answers offline.

@@ -62,6 +62,9 @@ export type Account = {
   /** What the user told the AI planner when creating this account (reused for new accounts). */
   context?: string[];
   notes?: string;
+  /** What the user does (several allowed) and, for business owners, their business in their own words. */
+  activities?: string[];
+  businessType?: string;
   /** The AI coach conversation for this account, newest last (capped). */
   coach?: CoachMsg[];
   /** behaviour counters feeding the discipline score */
