@@ -1,4 +1,5 @@
 name: Site sign-up test
+# Re-run: edit this line. (checked rayfolio.org after the Vercel Supabase integration)
 
 # Signs up a test account on a deployed RAYFOLIO website the way its sign-up form does,
 # against whichever Supabase project that site uses (read from the site's public code),
@@ -42,6 +43,7 @@ jobs:
           if [ -z "$url" ]; then
             echo "::error::No Supabase project found in the site's code (the website's NEXT_PUBLIC_SUPABASE_URL setting may be missing)."
             grep -oE '127\.0\.0\.1:54321' bundle.js | head -1 && echo "The site points at a local address: its Supabase settings were not set when it was built."
+            echo "Build id: $(grep -oE '"buildId":"[^"]+"' site.html | head -1)  Last-Modified/age: $(curl -sSI "$SITE" | grep -iE '^(age|last-modified|x-vercel-cache|date):' | tr '\r\n' '  ')"
             exit 1
           fi
           [ -z "$key" ] && { echo "::error::Supabase URL found but no public key in the site's code."; exit 1; }
