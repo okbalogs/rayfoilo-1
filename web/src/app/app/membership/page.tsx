@@ -74,7 +74,7 @@ export default function MembershipPage() {
       )}
 
       {m && (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,440px)_1fr]">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,340px)_1fr]">
           <div>
             <MembershipCard m={m} />
             <div className="mt-4 flex flex-wrap gap-2">
