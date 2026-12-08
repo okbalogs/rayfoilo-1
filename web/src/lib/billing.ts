@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { useEffect, useState } from "react";
 import { api } from "./api";
 import type { PlanTier } from "./plans";
 
@@ -21,3 +22,35 @@ export const PLAN_STATUS: Record<string, string> = {
   attention: "Payment failed: update your card",
   cancelled: "Cancelled",
 };
+
+/*
+ * Whether the server can take payments (its Paystack key is set). Until then paid plans show
+ * "Coming soon"; they switch on by themselves once the key is added and the backend redeployed.
+ * Unknown (still loading, or offline) counts as available, so nothing flickers.
+ */
+let ready: boolean | undefined;
+let asking: Promise<boolean> | null = null;
+const askServer = () =>
+  (asking ??= api
+    .health()
+    .then((h) => (ready = h.billing === true))
+    .catch(() => {
+      asking = null;
+      return true;
+    }));
+
+export function useBillingReady(): boolean | undefined {
+  const [value, setValue] = useState(ready);
+  useEffect(() => {
+    if (ready !== undefined) return;
+    let live = true;
+    void askServer().then((v) => live && setValue(v));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return value;
+}
+
+/** Shown wherever a paid plan would be bought while payments aren't switched on. */
+export const PAYMENTS_SOON = "Paid plans are coming soon. Junior is free and has everything you need to start.";

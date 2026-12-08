@@ -9,7 +9,7 @@ import { BUDGET_SUGGESTIONS, uid, validatePlan } from "@/lib/allocation";
 import { planWithAI, type PlanResult } from "@/lib/ai";
 import { api, ApiError, type Membership } from "@/lib/api";
 import { MembershipCard } from "@/components/MembershipCard";
-import { startCheckout } from "@/lib/billing";
+import { PAYMENTS_SOON, startCheckout, useBillingReady } from "@/lib/billing";
 import { HOME } from "@/lib/native/platform";
 import { CURRENCIES, CURRENCY_CODES, money, type Currency } from "@/lib/currency";
 import { PLANS } from "@/lib/plans";
@@ -91,7 +91,9 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
   const sym = CURRENCIES[currency].symbol;
 
   const [paying, setPaying] = useState(false);
-  const needsPayment = tier !== "Junior" && tier !== state.plan;
+  // Until Paystack is switched on, everyone starts on Junior, whatever their budget.
+  const payOff = useBillingReady() === false;
+  const needsPayment = !payOff && tier !== "Junior" && tier !== state.plan;
 
   async function finish() {
     actions.createAccount({
@@ -546,15 +548,16 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
             <Panel key="plan">
               <Kicker>Last step</Kicker>
               <H small>Pick your plan.</H>
-              <p className="mt-3 max-w-2xl text-fg-2">Junior is free, no card needed. Paid plans are billed monthly through Paystack; change or cancel any time.</p>
+              <p className="mt-3 max-w-2xl text-fg-2">{payOff ? PAYMENTS_SOON : "Junior is free, no card needed. Paid plans are billed monthly through Paystack; change or cancel any time."}</p>
               <div className="mt-8 grid gap-2 sm:gap-3 md:grid-cols-2 xl:grid-cols-4">
                 {PLANS.map((p) => {
-                  const tooSmall = budget > p.capValue;
+                  const soon = payOff && p.tier !== "Junior" && p.tier !== state.plan;
+                  const tooSmall = !soon && budget > p.capValue && !(payOff && p.tier === "Junior");
                   const on = tier === p.tier;
                   return (
                     <button
                       key={p.tier}
-                      disabled={tooSmall}
+                      disabled={tooSmall || soon}
                       onClick={() => setTier(p.tier)}
                       aria-pressed={on}
                       className={cn("relative flex items-center gap-4 rounded-[22px] border-2 p-4 text-left transition disabled:opacity-40 sm:block sm:p-6", on ? "border-ink-800 bg-mint" : "border-transparent bg-white ring-1 ring-ink-800/[0.06] hover:ring-ink-800/20")}
@@ -566,6 +569,7 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
                         <span className="heading block text-xl sm:text-2xl">{p.tier}</span>
                         <span className={cn("block text-sm", on ? "text-ink-800/75" : "text-fg-2")}>{p.title} · up to {p.cap}</span>
                         {tooSmall && <span className="mt-1 block text-xs font-semibold text-coral">Your budget is above this cap</span>}
+                        {soon && <span className="mt-1 block text-xs font-semibold text-fg-3">Coming soon</span>}
                       </span>
                       <span className="heading shrink-0 text-xl tabular sm:mt-6 sm:block sm:text-3xl">
                         {p.price}
@@ -576,7 +580,7 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
                 })}
               </div>
               <Footer>
-                <Button size="lg" variant="dark" onClick={finish} disabled={paying || budget > (PLANS.find((p) => p.tier === tier)?.capValue ?? 0)} className="w-full sm:w-auto">
+                <Button size="lg" variant="dark" onClick={finish} disabled={paying || (!payOff && budget > (PLANS.find((p) => p.tier === tier)?.capValue ?? 0))} className="w-full sm:w-auto">
                   {paying ? "Opening Paystack…" : !addAccount ? "Create my wallets" : needsPayment ? `Continue to payment · ${PLANS.find((p) => p.tier === tier)?.price}` : `Start with ${tier}`} <ArrowRight size={18} />
                 </Button>
               </Footer>
