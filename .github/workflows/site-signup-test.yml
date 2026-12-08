@@ -18,8 +18,12 @@ on:
 jobs:
   signup:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        site: ${{ fromJSON(inputs.site && format('["{0}"]', inputs.site) || '["https://rayfolio.org","https://rayfoilo-1-one.vercel.app"]') }}
     env:
-      SITE: ${{ inputs.site || 'https://rayfolio.org' }}
+      SITE: ${{ matrix.site }}
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       OUR_REF: ${{ vars.SUPABASE_PROJECT_REF }}
     steps:
