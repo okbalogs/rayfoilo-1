@@ -6,6 +6,7 @@ import { ArrowRight, Check, Download, Globe, Layers, Lock, Minus, Plus, Target, 
 import { useState } from "react";
 import { Counter, IconTile, Logo, Reveal, ScoreRing, cn } from "@/components/ui";
 import { PLANS } from "@/lib/plans";
+import { useBillingReady } from "@/lib/billing";
 
 /* ============ Who it's for ============ */
 
@@ -211,6 +212,7 @@ export function Features() {
 /* ============ Pricing ============ */
 
 export function Pricing() {
+  const payOff = useBillingReady() === false;
   return (
     <section id="pricing" className="scroll-mt-16 bg-white px-5 py-20 sm:px-8 sm:py-28">
       <div className="mx-auto max-w-[1240px]">
@@ -221,11 +223,13 @@ export function Pricing() {
         <div className="scrollbar-none -mx-5 mt-12 flex snap-x snap-mandatory gap-4 overflow-x-auto px-5 pb-2 md:mx-0 md:grid md:grid-cols-2 md:overflow-visible md:px-0 xl:grid-cols-4">
           {PLANS.map((p, i) => {
             const hero = i === 0;
+            const soon = payOff && !hero;
             return (
               <div key={p.tier} className={cn("flex w-[82%] shrink-0 snap-center flex-col rounded-[24px] p-6 md:w-auto", hero ? "bg-mint" : "bg-paper ring-1 ring-ink-800/[0.06]")}>
                 <div className="flex items-center justify-between">
                   <span className="heading text-xl">{p.tier}</span>
                   {hero && <span className="rounded-full bg-ink-800 px-2.5 py-1 text-xs font-semibold text-white">Most people start here</span>}
+                  {soon && <span className="rounded-full bg-subtle px-2.5 py-1 text-xs font-semibold text-fg-2">Coming soon</span>}
                 </div>
                 <div className={cn("text-sm", hero ? "text-ink-900/70" : "text-fg-3")}>{p.title}</div>
                 <div className="mt-6 flex items-baseline gap-1">
@@ -242,7 +246,7 @@ export function Pricing() {
                   ))}
                 </ul>
                 <Link href="/signup" className={cn("mt-8 grid h-12 place-items-center rounded-full text-[15px] font-semibold transition", hero ? "bg-ink-800 text-white hover:bg-ink-700" : "border-2 border-ink-800 hover:bg-ink-800 hover:text-white")}>
-                  {hero ? "Start free" : `Choose ${p.tier}`}
+                  {hero ? "Start free" : soon ? "Start free on Junior" : `Choose ${p.tier}`}
                 </Link>
               </div>
             );

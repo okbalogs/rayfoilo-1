@@ -8,7 +8,7 @@ import { DetectionSetup } from "@/components/app/Detection";
 import { PageHead } from "@/components/app/Shell";
 import { Button, Card, Field, cn, inputCls } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
-import { PLAN_STATUS, startCheckout } from "@/lib/billing";
+import { PAYMENTS_SOON, PLAN_STATUS, startCheckout, useBillingReady } from "@/lib/billing";
 import { PLANS, type PlanTier } from "@/lib/plans";
 import { AllocationMeter, OverLimitBanner } from "@/components/app/AllocationMeter";
 import { passwordProblem } from "@/lib/password";
@@ -75,6 +75,7 @@ function Billing() {
   const { state, account: acc, actions } = useStore();
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  const payOff = useBillingReady() === false;
   if (!acc) return null;
   const b = state.billing;
   const paid = state.plan !== "Junior";
@@ -115,8 +116,9 @@ function Billing() {
       <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {PLANS.map((p) => {
           const on = state.plan === p.tier;
-          const label = on ? "Current plan" : p.tier === "Junior" ? (b?.renews ? "Move to Junior" : "Free plan") : `${paid ? "Switch" : "Upgrade"} to ${p.tier}`;
-          const disabled = on || busy !== null || (p.tier === "Junior" && !b?.renews);
+          const soon = payOff && p.tier !== "Junior" && !on;
+          const label = on ? "Current plan" : p.tier === "Junior" ? (b?.renews ? "Move to Junior" : "Free plan") : soon ? "Coming soon" : `${paid ? "Switch" : "Upgrade"} to ${p.tier}`;
+          const disabled = on || soon || busy !== null || (p.tier === "Junior" && !b?.renews);
           return (
             <div key={p.tier} className={cn("flex flex-col rounded-[22px] border-2 p-5", on ? "border-ink-800 bg-mint" : "border-transparent bg-white ring-1 ring-ink-800/[0.06]")}>
               <div className="heading text-2xl">{p.tier}</div>
@@ -133,6 +135,7 @@ function Billing() {
           );
         })}
       </div>
+      {payOff && <p className="mt-4 text-sm text-fg-2">{PAYMENTS_SOON}</p>}
       {err && <p className="mt-4 rounded-xl bg-red-500/8 px-4 py-3 text-sm text-red-600">{err}</p>}
       <div className="mt-4 flex flex-wrap items-center gap-3">
         {b?.canManage && (

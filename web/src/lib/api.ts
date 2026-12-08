@@ -234,5 +234,6 @@ export const api = {
   setMembershipVisibility: (publicVerify: boolean) => fn<{ membership: Membership }>("PATCH", "/v1/membership", { body: { publicVerify } }).then((r) => r.membership),
   verifyMember: (memberId: string) => fn<VerifiedMember>("GET", `/v1/verify/${encodeURIComponent(memberId)}`, { auth: false, timeoutMs: 10_000 }),
 
+  health: () => fn<{ ok: boolean; ai: string | false; billing: boolean }>("GET", "/health", { auth: false, timeoutMs: 8000 }),
   fx: () => fn<{ base: "USD"; rates: Record<string, number>; source: string }>("GET", "/v1/fx", { auth: false, timeoutMs: 8000 }),
 };
