@@ -1,0 +1,99 @@
+name: Site sign-up test
+
+# Signs up a test account on a deployed RAYFOLIO website the way its sign-up form does,
+# against whichever Supabase project that site uses (read from the site's public code),
+# then checks the database: profile row, saving and reading back the synced records.
+# The test account is deleted afterwards when the site uses this repo's Supabase project.
+
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Website to test
+        default: https://rayfolio.org
+  push:
+    branches: [main, "claude/**"]
+    paths: [".github/workflows/site-signup-test.yml"]
+
+jobs:
+  signup:
+    runs-on: ubuntu-latest
+    env:
+      SITE: ${{ inputs.site || 'https://rayfolio.org' }}
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      OUR_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+    steps:
+      - name: Which backend does the site use?
+        run: |
+          set -u
+          echo "=== $SITE"
+          code=$(curl -sS -L -o site.html -w "%{http_code} %{url_effective}" "$SITE") || { echo "::error::Could not reach $SITE"; exit 1; }
+          echo "HTTP $code"
+          grep -o '<title>[^<]*' site.html | head -1
+          # Supabase URL and public key are baked into the site's JavaScript at build time.
+          for js in $(grep -oE '/_next/static/[^"]+\.js' site.html | sort -u); do curl -sS "${SITE%/}$js"; echo; done > bundle.js
+          url=$(grep -oE 'https://[a-z0-9]{20}\.supabase\.co' bundle.js | sort | uniq -c | sort -rn | head -1 | awk '{print $2}')
+          key=$(grep -oE 'sb_publishable_[A-Za-z0-9_-]+' bundle.js | head -1)
+          [ -z "$key" ] && key=$(grep -oE 'eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+' bundle.js | head -1)
+          if [ -z "$url" ]; then
+            echo "::error::No Supabase project found in the site's code (the website's NEXT_PUBLIC_SUPABASE_URL setting may be missing)."
+            grep -oE '127\.0\.0\.1:54321' bundle.js | head -1 && echo "The site points at a local address: its Supabase settings were not set when it was built."
+            exit 1
+          fi
+          [ -z "$key" ] && { echo "::error::Supabase URL found but no public key in the site's code."; exit 1; }
+          ref=$(echo "$url" | sed -E 's#https://([a-z0-9]{20})\..*#\1#')
+          ours=$(printf '%s' "$OUR_REF" | sed -E 's#^https?://##; s#\.supabase\.(co|com|in).*$##; s#/.*$##' | tr -d '[:space:]')
+          echo "Supabase project: $ref $([ "$ref" = "$ours" ] && echo '(the same project as this repo)' || echo '(a different project from this repo)')"
+          { echo "BASE=$url"; echo "ANON=$key"; echo "REF=$ref"; echo "SAME=$([ "$ref" = "$ours" ] && echo 1 || echo 0)"; } >> "$GITHUB_ENV"
+
+      - name: Backend health and auth settings
+        run: |
+          echo "=== API health"; curl -sS "$BASE/functions/v1/api/health" -H "apikey: $ANON"; echo
+          echo "=== Auth settings (public)"
+          curl -sS "$BASE/auth/v1/settings" -H "apikey: $ANON" | jq -c '{email: .external.email, google: .external.google, autoconfirm: .mailer_autoconfirm, signups_disabled: .disable_signup}'
+
+      - name: Sign up a test account
+        run: |
+          email="rf-signup-test-${GITHUB_RUN_ID}@example.com"
+          password="Rf-Test-$(openssl rand -hex 8)A1"
+          echo "::add-mask::$password"
+          echo "EMAIL=$email" >> "$GITHUB_ENV"; echo "PASSWORD=$password" >> "$GITHUB_ENV"
+          echo "=== Sign up $email (as the website's form does)"
+          code=$(curl -sS -o r.json -w "%{http_code}" "$BASE/auth/v1/signup?redirect_to=${SITE%/}/signin" -H "apikey: $ANON" -H "content-type: application/json" \
+            -d "$(jq -n --arg e "$email" --arg p "$password" '{email: $e, password: $p, data: {first_name: "Signup", last_name: "Test", phone: ""}}')")
+          echo "HTTP $code"
+          jq -c '{user_id: (.user.id // .id), confirmed: ((.user.email_confirmed_at // .email_confirmed_at) != null), session: (.access_token != null), error: (.msg // .message // .error_description // null), code: (.error_code // .code // null)}' r.json
+          jq -r '.access_token // empty' r.json > token.txt
+          [ -s token.txt ] && echo "::add-mask::$(cat token.txt)"
+          [ "$code" = "200" ] || echo "::warning::Sign-up did not succeed (HTTP $code)."
+
+      - name: Database check (needs a session)
+        run: |
+          token=$(cat token.txt 2>/dev/null)
+          if [ -z "$token" ]; then
+            echo "No session after sign-up: email confirmation is on, so the account waits for the emailed link."
+            echo "Trying to log in anyway (expected to say the email isn't confirmed):"
+            curl -sS "$BASE/auth/v1/token?grant_type=password" -H "apikey: $ANON" -H "content-type: application/json" \
+              -d "$(jq -n --arg e "$EMAIL" --arg p "$PASSWORD" '{email: $e, password: $p}')" | jq -c '{session: (.access_token != null), error: (.msg // .error_description // null), code: (.error_code // null)}'
+            exit 0
+          fi
+          h=(-H "apikey: $ANON" -H "authorization: Bearer $token" -H "content-type: application/json")
+          echo "=== Profile created by the database trigger"
+          curl -sS "$BASE/rest/v1/profiles?select=first_name,last_name" "${h[@]}"; echo
+          echo "=== Save records (save_vault)"
+          curl -sS "$BASE/rest/v1/rpc/save_vault" "${h[@]}" -d '{"base_version":0,"new_data":{"accounts":[{"id":"t1","name":"Personal","currency":"NGN","wallets":[{"id":"w","balance":1000}]}],"activeId":"t1"}}'; echo
+          echo "=== Read them back"
+          curl -sS "$BASE/rest/v1/vaults?select=version,data" "${h[@]}" | jq -c '.[0] | {version, accounts: (.data.accounts | length)}'
+          echo "=== Signed-in API call (/v1/me)"
+          curl -sS "$BASE/functions/v1/api/v1/me" "${h[@]}" | jq -c '{name: ((.user.firstName // "") + " " + (.user.lastName // "")), plan: .plan.tier, error: .error}'
+
+      - name: Clean up the test account
+        if: always()
+        run: |
+          if [ "$SAME" != "1" ] || [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "The site uses another Supabase project: delete the test user $EMAIL there (Authentication → Users)."; exit 0
+          fi
+          service=$(curl -fsS "https://api.supabase.com/v1/projects/$REF/api-keys?reveal=true" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq -r '([.[] | select(.name == "service_role")][0].api_key) // ([.[] | select(.type == "secret")][0].api_key)')
+          echo "::add-mask::$service"
+          id=$(curl -sS "$BASE/auth/v1/admin/users?per_page=200" -H "apikey: $service" -H "authorization: Bearer $service" | jq -r --arg e "$EMAIL" '.users[] | select(.email == $e) | .id')
+          [ -n "$id" ] && curl -sS -o /dev/null -w "Deleted test user: HTTP %{http_code}\n" -X DELETE "$BASE/auth/v1/admin/users/$id" -H "apikey: $service" -H "authorization: Bearer $service" || echo "No test user to delete."
