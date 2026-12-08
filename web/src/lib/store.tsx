@@ -6,6 +6,8 @@ import { useCloudSync } from "./sync";
 import { clearMembershipCache } from "./membership";
 import { transferKind } from "./profiles";
 import { roomIn, undoExcessFunding } from "./limits";
+import { idleExpired, markActive, noteIdleSignOut, readDevice, removeDevice, writeDevice } from "./device";
+import { expiredOnLoad } from "./supabase";
 import type { PlanTier } from "./plans";
 import { money } from "./currency";
 
@@ -70,8 +72,15 @@ function useStoreImpl() {
   useEffect(() => {
     let next = initial;
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = readDevice(KEY);
       if (raw) next = { ...initial, ...(JSON.parse(raw) as State) };
+      // Signed out after 30 days without use: forget this browser's copy of the records too, unless
+      // it holds changes that never reached the server (they go up when the same member signs in).
+      if (expiredOnLoad && next.sync.hash === hashOf(syncedData(next))) {
+        next = initial;
+        removeDevice(KEY);
+      }
+      if (next.user && hasSession()) markActive();
       // Profiles from before accounts existed have no session: sign in again (their data is kept and uploaded on first sign-in).
       if (next.user && !hasSession()) next = { ...next, user: null };
     } catch {
@@ -87,8 +96,31 @@ function useStoreImpl() {
     if (!state.hydrated) return;
     const { hydrated: _h, ...persist } = state;
     void _h;
-    localStorage.setItem(KEY, JSON.stringify(persist));
+    writeDevice(KEY, JSON.stringify(persist));
   }, [state]);
+
+  // Using RAYFOLIO keeps this browser signed in; coming back to a tab left idle for 30 days signs it out.
+  const signedIn = state.hydrated && !!state.user;
+  useEffect(() => {
+    if (!signedIn) return;
+    const onUse = () => {
+      if (idleExpired()) {
+        void api.signout().catch(() => {});
+        removeDevice(KEY);
+        noteIdleSignOut();
+        setState({ ...initial, hydrated: true }); // the app's shell then goes to the log-in page
+      } else markActive();
+    };
+    const onVisible = () => document.visibilityState === "visible" && onUse();
+    window.addEventListener("pointerdown", onUse);
+    window.addEventListener("keydown", onUse);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("pointerdown", onUse);
+      window.removeEventListener("keydown", onUse);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [signedIn]);
 
   const update = useCallback((fn: Mutator) => {
     setState((prev) => {
@@ -118,6 +150,7 @@ function useStoreImpl() {
           s.billing = session.plan;
           s.plan = session.plan.tier;
         });
+        markActive();
       },
       setUser(user: ServerUser) {
         update((s) => {
@@ -135,13 +168,13 @@ function useStoreImpl() {
         void _opts;
         void api.signout().catch(() => {});
         clearMembershipCache();
-        localStorage.removeItem(KEY);
+        removeDevice(KEY);
         setState({ ...initial, hydrated: true });
       },
       resetAll() {
         void api.signout().catch(() => {});
         clearMembershipCache();
-        localStorage.removeItem(KEY);
+        removeDevice(KEY);
         setState({ ...initial, hydrated: true });
       },
       /** Take the server's copy (newer, or after a conflict). */

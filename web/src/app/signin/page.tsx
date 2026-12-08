@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AuthShell } from "@/components/AuthShell";
 import { GoogleButton } from "@/components/GoogleButton";
 import { Button, Field, inputCls } from "@/components/ui";
 import { api, ApiError, type Session } from "@/lib/api";
+import { NATIVE, rememberMe, setRememberMe, takeIdleNote } from "@/lib/device";
 import { useStore } from "@/lib/store";
+
+const noSubscribe = () => () => {};
 
 export default function SignIn() {
   const { state, actions } = useStore();
@@ -17,6 +20,14 @@ export default function SignIn() {
   const [password, setPassword] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  // "Keep me signed in": what this browser last chose (ticked by default), until changed here.
+  const stored = useSyncExternalStore(noSubscribe, rememberMe, () => true);
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const remember = choice ?? stored;
+  const [idleNote, setIdleNote] = useState(false);
+  useEffect(() => {
+    if (takeIdleNote()) queueMicrotask(() => setIdleNote(true));
+  }, []);
 
   const linkChecked = useRef(false);
 
@@ -58,6 +69,7 @@ export default function SignIn() {
     if (!email.includes("@") || !password) return setErr("Enter your email and password.");
     setErr("");
     setBusy(true);
+    setRememberMe(remember);
     try {
       await finish(await api.signin({ email: email.trim(), password }));
     } catch (e) {
@@ -71,7 +83,25 @@ export default function SignIn() {
       <div className="mb-3 self-start rounded-full bg-mint-surface px-3 py-1 text-sm font-semibold text-ink-800">Welcome back</div>
       <h2 className="heading text-[2.4rem] leading-none sm:text-5xl">Log in</h2>
       <p className="mt-2 text-fg-2">Your wallets have been waiting. Quietly, as promised.</p>
-      <div className="mt-8 space-y-5">
+      {idleNote && <p className="mt-6 rounded-xl bg-mint-surface px-4 py-3 text-sm text-fg-2">You were logged out because RAYFOLIO wasn&apos;t used on this browser for 30 days. Your records are safe; log in to continue.</p>}
+      {!NATIVE && (
+        <label className="mt-6 flex cursor-pointer items-start gap-3 text-sm">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-4 w-4 accent-[#041814]"
+            checked={remember}
+            onChange={(e) => {
+              setChoice(e.target.checked);
+              setRememberMe(e.target.checked);
+            }}
+          />
+          <span>
+            <span className="font-semibold">Keep me signed in</span>
+            <span className="block text-fg-3">Untick on a shared or public computer: you&apos;re logged out when the browser closes.</span>
+          </span>
+        </label>
+      )}
+      <div className="mt-5 space-y-5">
         <GoogleButton onSession={finish} onError={setErr} />
       </div>
       <form onSubmit={submit} className="mt-5 space-y-5">

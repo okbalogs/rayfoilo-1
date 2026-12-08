@@ -1,6 +1,7 @@
 import type { AuthError } from "@supabase/supabase-js";
 import type { Blueprint } from "./allocation";
 import type { PlanTier } from "./plans";
+import { readDevice } from "./device";
 import { AUTH_STORAGE_KEY, siteUrl, supabase, SUPABASE_KEY, SUPABASE_URL } from "./supabase";
 
 /*
@@ -45,7 +46,7 @@ export class ApiError extends Error {
 }
 
 /** True if this device holds a Supabase session (read synchronously). */
-export const hasSession = () => typeof localStorage !== "undefined" && !!localStorage.getItem(AUTH_STORAGE_KEY);
+export const hasSession = () => !!readDevice(AUTH_STORAGE_KEY);
 
 /** Deep link the Android app registers (AndroidManifest.xml) for OAuth returns. */
 export const NATIVE_CALLBACK = "com.rayfolio.app://login-callback";
