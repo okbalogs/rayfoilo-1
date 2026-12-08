@@ -11,6 +11,7 @@ import { ai } from "./routes/ai.ts";
 import { billing } from "./routes/billing.ts";
 import { fx } from "./routes/fx.ts";
 import { me } from "./routes/me.ts";
+import { membership, verify } from "./routes/membership.ts";
 
 /**
  * The `api` Edge Function. Supabase serves it at
@@ -46,6 +47,8 @@ export function createApp(deps: Deps) {
   app.route("/v1/ai", ai);
   app.route("/v1/billing", billing);
   app.route("/v1/fx", fx);
+  app.route("/v1/membership", membership);
+  app.route("/v1/verify", verify);
 
   app.notFound((c) => c.json({ error: { code: "not_found", message: "Not found." } }, 404));
   app.onError((err, c) => {

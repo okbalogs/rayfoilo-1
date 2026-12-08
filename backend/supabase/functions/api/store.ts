@@ -17,6 +17,7 @@ export type Subscription = {
   emailToken: string | null;
   currentPeriodEnd: Date | null;
 };
+export type Membership = { memberId: string; publicVerify: boolean; createdAt: Date };
 export type Payment = { reference: string; userId: string; tier: string; amount: number; currency: string; status: "pending" | "success" | "failed" | "abandoned"; paidAt: Date | null };
 
 export interface Store {
@@ -41,6 +42,18 @@ export interface Store {
   /** True the first time an event id is seen. */
   recordWebhook(id: string, event: string): Promise<boolean>;
   forgetWebhook(id: string): Promise<void>;
+
+  /** The user's membership, made (with a new unique ID) the first time; `tier` starts its history. */
+  claimMembership(userId: string, tier: Tier): Promise<Membership>;
+  getMembership(userId: string): Promise<Membership | undefined>;
+  findMembership(memberId: string): Promise<(Membership & { userId: string }) | undefined>;
+  setMembershipVisibility(userId: string, publicVerify: boolean): Promise<void>;
+  /** Plan changes, newest first. */
+  tierHistory(userId: string): Promise<{ tier: Tier; at: Date }[]>;
+  addTierHistory(userId: string, tier: Tier): Promise<void>;
+
+  /** Stores live exchange rates (units per 1 USD) for the database's allocation-limit check. */
+  saveFxRates(rates: Record<string, number>): Promise<void>;
 
   /** Counts one AI request today and returns today's count. */
   takeAiQuota(userId: string, kind: "plan" | "coach"): Promise<number>;

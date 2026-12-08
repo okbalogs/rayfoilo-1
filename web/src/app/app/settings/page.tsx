@@ -9,8 +9,8 @@ import { PageHead } from "@/components/app/Shell";
 import { Button, Card, Field, cn, inputCls } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { PLAN_STATUS, startCheckout } from "@/lib/billing";
-import { money } from "@/lib/currency";
 import { PLANS, type PlanTier } from "@/lib/plans";
+import { AllocationMeter, OverLimitBanner } from "@/components/app/AllocationMeter";
 import { passwordProblem } from "@/lib/password";
 import { useStore } from "@/lib/store";
 
@@ -93,7 +93,7 @@ function Billing() {
   const choose = (tier: PlanTier) =>
     run(tier, async () => {
       if (tier === "Junior") {
-        if (!confirm(`Stop renewing ${state.plan}? You keep it until ${until ?? "the end of the period"}, then move to Junior.`)) return;
+        if (!confirm(`Stop renewing ${state.plan}? You keep it until ${until ?? "the end of the period"}, then move to Junior. Nothing is deleted; if your wallets hold more than Junior's ₦500,000 limit, funding pauses until they're back under.`)) return;
         actions.setBilling((await api.cancelPlan()).plan);
       } else await startCheckout(tier);
     });
@@ -109,8 +109,9 @@ function Billing() {
             {paid && until ? ` · ${b?.renews ? "next payment" : "until"} ${until}` : ""}
           </div>
         </div>
-        <div className="text-sm text-fg-3">Active allocation: {money(acc.wallets.reduce((a, w) => a + w.planned, 0), acc.currency)}</div>
       </div>
+      <OverLimitBanner />
+      <AllocationMeter className="mt-4" />
       <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {PLANS.map((p) => {
           const on = state.plan === p.tier;

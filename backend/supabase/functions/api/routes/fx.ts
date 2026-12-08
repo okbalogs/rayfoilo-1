@@ -19,6 +19,8 @@ export const fx = new Hono<AppEnv>().get("/", rateLimit("fx", 60, 60), async (c)
       const rates = Object.fromEntries(CODES.map((k) => [k, json.rates?.[k]]).filter(([, v]) => typeof v === "number" && v > 0));
       if (!res.ok || Object.keys(rates).length !== CODES.length) throw new Error("incomplete rates");
       cache = { at: Date.now(), body: { base: "USD", rates, source: "live", updatedAt: new Date().toISOString() } };
+      // The database converts with these when it checks the plan allocation limit.
+      await c.var.deps.store.saveFxRates(rates).catch((e) => console.warn("Couldn't store live rates", e));
     } catch {
       // Retry the live source in 10 minutes rather than six hours.
       cache = { at: Date.now() - TTL + 10 * 60 * 1000, body: cache?.body ?? { base: "USD", rates: FALLBACK_RATES, source: "fallback", updatedAt: new Date().toISOString() } };

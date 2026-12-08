@@ -3,10 +3,23 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { uid } from "./allocation";
 import { useCloudSync } from "./sync";
+import { clearMembershipCache } from "./membership";
+import { transferKind } from "./profiles";
+import { roomIn, undoExcessFunding } from "./limits";
+import { idleExpired, markActive, noteIdleSignOut, readDevice, removeDevice, writeDevice } from "./device";
+import { expiredOnLoad } from "./supabase";
+import type { PlanTier } from "./plans";
+import { money } from "./currency";
+
+export { transferKind };
 import { api, hasSession, type ServerPlan, type ServerUser, type Session, type VaultData } from "./api";
 import { convert, type Currency } from "./currency";
+import { PLANS } from "./plans";
 import type { Detected } from "./detect";
-import type { Account, Frequency, Notice, State, TxStatus, TxType, User, Wallet } from "./types";
+import type { Account, CoachMsg, CoachSuggestion, Frequency, Notice, State, TxStatus, TxType, User, Wallet } from "./types";
+
+/** Messages kept per account in the coach chat. */
+export const COACH_KEEP = 40;
 
 const KEY = "rayfolio:v3";
 
@@ -27,9 +40,21 @@ const toUser = (u: ServerUser): User => ({ id: u.id, firstName: u.firstName, las
 
 type Mutator = (s: State) => void;
 
-function pushTx(acc: Account, t: { type: TxType; amount: number; label: string; walletId?: string; toWalletId?: string; status?: TxStatus; category?: string }) {
+function pushTx(acc: Account, t: { type: TxType; amount: number; label: string; walletId?: string; toWalletId?: string; status?: TxStatus; category?: string; linkId?: string }) {
   acc.seq += 1;
-  acc.transactions.unshift({ id: uid("t"), seq: acc.seq, status: "Completed", ...t });
+  acc.transactions.unshift({ id: uid("t"), seq: acc.seq, status: "Completed", at: Date.now(), ...t });
+}
+
+/** Tells the user why funding stopped at the plan's allocation limit. */
+function overLimit(s: State, acc: Account, room: number) {
+  const cap = PLANS.find((p) => p.tier === s.plan)?.cap ?? "";
+  notify(
+    s,
+    room > 0
+      ? `Only ${money(room, acc.currency)} more fits in your wallets on ${s.plan} (limit ${cap} across all profiles). Spend, move money back to the Main Wallet, archive a wallet or upgrade.`
+      : `Your wallets are at your ${s.plan} plan's ${cap} limit. Spend, move money back to the Main Wallet, archive a wallet or upgrade to fund more.`,
+    "warn",
+  );
 }
 
 function notify(s: State, text: string, tone: Notice["tone"] = "info") {
@@ -47,8 +72,15 @@ function useStoreImpl() {
   useEffect(() => {
     let next = initial;
     try {
-      const raw = localStorage.getItem(KEY);
+      const raw = readDevice(KEY);
       if (raw) next = { ...initial, ...(JSON.parse(raw) as State) };
+      // Signed out after 30 days without use: forget this browser's copy of the records too, unless
+      // it holds changes that never reached the server (they go up when the same member signs in).
+      if (expiredOnLoad && next.sync.hash === hashOf(syncedData(next))) {
+        next = initial;
+        removeDevice(KEY);
+      }
+      if (next.user && hasSession()) markActive();
       // Profiles from before accounts existed have no session: sign in again (their data is kept and uploaded on first sign-in).
       if (next.user && !hasSession()) next = { ...next, user: null };
     } catch {
@@ -64,8 +96,31 @@ function useStoreImpl() {
     if (!state.hydrated) return;
     const { hydrated: _h, ...persist } = state;
     void _h;
-    localStorage.setItem(KEY, JSON.stringify(persist));
+    writeDevice(KEY, JSON.stringify(persist));
   }, [state]);
+
+  // Using RAYFOLIO keeps this browser signed in; coming back to a tab left idle for 30 days signs it out.
+  const signedIn = state.hydrated && !!state.user;
+  useEffect(() => {
+    if (!signedIn) return;
+    const onUse = () => {
+      if (idleExpired()) {
+        void api.signout().catch(() => {});
+        removeDevice(KEY);
+        noteIdleSignOut();
+        setState({ ...initial, hydrated: true }); // the app's shell then goes to the log-in page
+      } else markActive();
+    };
+    const onVisible = () => document.visibilityState === "visible" && onUse();
+    window.addEventListener("pointerdown", onUse);
+    window.addEventListener("keydown", onUse);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("pointerdown", onUse);
+      window.removeEventListener("keydown", onUse);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [signedIn]);
 
   const update = useCallback((fn: Mutator) => {
     setState((prev) => {
@@ -95,6 +150,7 @@ function useStoreImpl() {
           s.billing = session.plan;
           s.plan = session.plan.tier;
         });
+        markActive();
       },
       setUser(user: ServerUser) {
         update((s) => {
@@ -111,12 +167,14 @@ function useStoreImpl() {
       signOut(_opts: { local?: boolean } = {}) {
         void _opts;
         void api.signout().catch(() => {});
-        localStorage.removeItem(KEY);
+        clearMembershipCache();
+        removeDevice(KEY);
         setState({ ...initial, hydrated: true });
       },
       resetAll() {
         void api.signout().catch(() => {});
-        localStorage.removeItem(KEY);
+        clearMembershipCache();
+        removeDevice(KEY);
         setState({ ...initial, hydrated: true });
       },
       /** Take the server's copy (newer, or after a conflict). */
@@ -127,6 +185,18 @@ function useStoreImpl() {
           s.sync = { version, hash: hashOf(syncedData(s)) };
         });
       },
+      /**
+       * The server refused a save for the plan's allocation limit: keep this device's changes and undo
+       * only the unsaved wallet funding that went over (see undoExcessFunding). `savedTxIds`: the
+       * transactions already in the server's copy.
+       */
+      undoOverLimit(savedTxIds: Set<string>, tier: PlanTier) {
+        update((s) => {
+          undoExcessFunding(s.accounts, savedTxIds, tier);
+          s.plan = tier;
+          notify(s, `Your ${tier} plan's allocation limit was reached, so wallet funding over the limit went back to your Main Wallet. Everything else you recorded is kept.`, "warn");
+        });
+      },
       markSynced(version: number, hash: string) {
         update((s) => {
           s.sync = { version, hash };
@@ -135,7 +205,7 @@ function useStoreImpl() {
       notify(text: string, tone: Notice["tone"] = "info") {
         update((s) => notify(s, text, tone));
       },
-      createAccount(input: { name: string; kind: Account["kind"]; currency: Currency; occupation: string; budget: number; wallets: Wallet[]; context?: string[]; notes?: string }) {
+      createAccount(input: { name: string; kind: Account["kind"]; currency: Currency; occupation: string; budget: number; wallets: Wallet[]; context?: string[]; notes?: string; activities?: string[]; businessType?: string }) {
         const id = uid("acc");
         update((s) => {
           s.accounts.push({
@@ -145,12 +215,47 @@ function useStoreImpl() {
             goals: [],
             transactions: [],
             seq: 0,
+            createdAt: Date.now(),
             stats: { reallocations: 0, exceptions: 0, overspends: 0, planAdjusts: 0 },
           });
           s.activeId = id;
           notify(s, `${input.name} is live with ${input.wallets.length} wallets. Deposit funds to start.`, "success");
         });
         return id;
+      },
+      /** Adds a message to an account's coach chat (that account even if the user switched meanwhile). */
+      addCoachMsg(accountId: string, msg: Omit<CoachMsg, "id" | "at">) {
+        update((s) => {
+          const acc = s.accounts.find((a) => a.id === accountId);
+          if (!acc) return;
+          acc.coach = [...(acc.coach ?? []), { ...msg, text: msg.text.slice(0, 1500), id: uid("m"), at: Date.now() }].slice(-COACH_KEEP);
+        });
+      },
+      setCoachSuggestion(accountId: string, msgId: string, index: number, status: CoachSuggestion["status"]) {
+        update((s) => {
+          const sug = s.accounts.find((a) => a.id === accountId)?.coach?.find((m) => m.id === msgId)?.actions?.[index];
+          if (sug) sug.status = status;
+        });
+      },
+      clearCoach(accountId: string) {
+        update((s) => {
+          const acc = s.accounts.find((a) => a.id === accountId);
+          if (acc) acc.coach = [];
+        });
+      },
+      /** Starts (or restarts) the 30-Day Money Discipline Journey on the active profile. */
+      startJourney() {
+        update((s) => {
+          const acc = s.accounts.find((a) => a.id === s.activeId);
+          if (acc) acc.journey = { startedAt: Date.now() };
+        });
+      },
+      /** Joins the plan's challenge on the active profile, or leaves it (null). */
+      setChallenge(kind: "mastermind" | "legacy" | null) {
+        update((s) => {
+          const acc = s.accounts.find((a) => a.id === s.activeId);
+          if (acc) acc.challenge = kind ? { kind, startedAt: Date.now() } : undefined;
+        });
       },
       switchAccount(id: string) {
         update((s) => {
@@ -180,6 +285,8 @@ function useStoreImpl() {
         onActive((acc, s) => {
           const w = acc.wallets.find((x) => x.id === walletId);
           if (!w || amount <= 0 || amount > acc.main) return;
+          const room = roomIn(acc, s.accounts, s.plan);
+          if (amount > room) return overLimit(s, acc, room);
           acc.main -= amount;
           w.balance += amount;
           const sub = subId ? w.subwallets.find((x) => x.id === subId) : undefined;
@@ -192,16 +299,21 @@ function useStoreImpl() {
       fundAll() {
         onActive((acc, s) => {
           let moved = 0;
+          let room = roomIn(acc, s.accounts, s.plan);
+          let capped = false;
           for (const w of acc.wallets) {
             const need = Math.max(0, w.planned - w.balance);
-            const amt = Math.min(need, acc.main);
+            const amt = Math.min(need, acc.main, room);
+            if (need > 0 && amt < Math.min(need, acc.main)) capped = true;
             if (amt <= 0) continue;
+            room -= amt;
             acc.main -= amt;
             w.balance += amt;
             moved += amt;
             pushTx(acc, { type: "fund", amount: amt, label: `Funded ${w.name}`, walletId: w.id });
           }
           if (moved) notify(s, `Distributed funds across your wallets.`, "success");
+          if (capped) overLimit(s, acc, room);
         });
       },
       /** Record spending. Returns the overspend amount (0 if within limit). */
@@ -280,6 +392,26 @@ function useStoreImpl() {
           if (w) Object.assign(w, patch);
         });
       },
+      /** Puts a wallet away with its balance and records; it no longer counts toward the limit. */
+      archiveWallet(id: string) {
+        onActive((acc, s) => {
+          const w = acc.wallets.find((x) => x.id === id);
+          if (!w) return;
+          acc.wallets = acc.wallets.filter((x) => x.id !== id);
+          acc.archived = [...(acc.archived ?? []), w];
+          notify(s, `${w.name} archived. Its records are kept; restore it any time.`, "info");
+        });
+      },
+      restoreWallet(id: string) {
+        onActive((acc, s) => {
+          const w = acc.archived?.find((x) => x.id === id);
+          if (!w) return;
+          const room = roomIn(acc, s.accounts, s.plan);
+          if (Math.max(0, w.balance) > room) return overLimit(s, acc, room);
+          acc.archived = acc.archived!.filter((x) => x.id !== id);
+          acc.wallets.push(w);
+        });
+      },
       deleteWallet(id: string) {
         onActive((acc) => {
           const w = acc.wallets.find((x) => x.id === id);
@@ -333,6 +465,26 @@ function useStoreImpl() {
           pushTx(f, { type: "exchange", amount, label: `Exchange to ${t.name} (${t.currency})` });
           pushTx(t, { type: "exchange", amount: received, label: `Exchange from ${f.name} (${f.currency})` });
           notify(s, `Exchanged into ${t.name}.`, "success");
+        });
+      },
+      /**
+       * Moves money from one profile's Main Wallet to another's. Recorded on both sides as a
+       * linked transfer (e.g. an owner's withdrawal), never as spending or new income.
+       */
+      transferProfiles(fromId: string, toId: string, amount: number, note = "") {
+        update((s) => {
+          const f = s.accounts.find((a) => a.id === fromId);
+          const t = s.accounts.find((a) => a.id === toId);
+          if (!f || !t || f.id === t.id || amount <= 0 || amount > f.main) return;
+          const received = f.currency === t.currency ? amount : Math.round(convert(amount, f.currency, t.currency) * 100) / 100;
+          const kind = transferKind(f, t);
+          const linkId = uid("x");
+          const extra = note.trim() ? ` · ${note.trim().slice(0, 40)}` : "";
+          f.main -= amount;
+          t.main += received;
+          pushTx(f, { type: "transfer", amount, label: `${kind} to ${t.name}${extra}`, category: kind, linkId });
+          pushTx(t, { type: "transfer", amount: received, label: `${kind} from ${f.name}${extra}`, category: kind, linkId });
+          notify(s, `${kind}: ${f.name} → ${t.name}.`, "success");
         });
       },
       deleteTx(id: string) {

@@ -125,11 +125,91 @@ do $$ begin
   end;
 end $$;
 
+-- ---- memberships: made only by claim_membership() (service role), one per user, readable by its owner
+reset role;
+set local role service_role;
+do $$
+declare first_id text; again text;
+begin
+  select member_id into first_id from public.claim_membership('11111111-1111-4111-8111-111111111111', 'Junior');
+  assert first_id ~ '^RF-[0-9]{4}-[A-HJ-NP-Z2-9]{6}$', 'membership id format: ' || first_id;
+  select member_id into again from public.claim_membership('11111111-1111-4111-8111-111111111111', 'Senior');
+  assert again = first_id, 'claiming twice returns the same id';
+  assert (select count(*) from public.membership_history where user_id = '11111111-1111-4111-8111-111111111111') = 1, 'one history row from the claim';
+  perform public.claim_membership('22222222-2222-4222-8222-222222222222', 'Junior');
+  assert (select count(distinct member_id) from public.memberships) = 2, 'ids are unique';
+end $$;
+reset role;
+set local role authenticated;
+set local request.jwt.claim.sub = '22222222-2222-4222-8222-222222222222';
+set local request.jwt.claims = '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated"}';
+do $$ begin
+  assert (select count(*) from public.memberships) = 1, 'members only see their own membership';
+  begin
+    perform public.claim_membership('22222222-2222-4222-8222-222222222222', 'Partner');
+    assert false, 'authenticated cannot make membership ids';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    update public.memberships set member_id = 'RF-2026-AAAAAA';
+    assert false, 'authenticated cannot change membership ids';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
+-- ---- plan allocation limit, checked when the vault is saved (Chidi, on Junior: ₦500,000)
+set local request.jwt.claim.sub = '33333333-3333-4333-8333-333333333333';
+set local request.jwt.claims = '{"sub":"33333333-3333-4333-8333-333333333333","role":"authenticated"}';
+do $$
+declare r jsonb;
+begin
+  -- First upload is kept even over the limit (data from before sign-in).
+  r := public.save_vault(0, '{"accounts":[{"id":"a","currency":"NGN","main":0,"wallets":[{"balance":600000},{"balance":-50000}],"archived":[{"balance":9000000}]}]}');
+  assert (r ->> 'ok')::boolean, 'first upload kept: ' || r;
+  -- Spending (lower total) is kept while over the limit.
+  r := public.save_vault(1, '{"accounts":[{"id":"a","currency":"NGN","main":5000000,"wallets":[{"balance":550000}]}]}');
+  assert (r ->> 'ok')::boolean and (r ->> 'version')::int = 2, 'spending while over is kept: ' || r;
+  -- Adding to wallets while over is refused, with the saved copy returned.
+  r := public.save_vault(2, '{"accounts":[{"id":"a","currency":"NGN","main":0,"wallets":[{"balance":560000}]}]}');
+  assert not (r ->> 'ok')::boolean and r ->> 'reason' = 'allocation_limit' and r ->> 'tier' = 'Junior', 'funding over the limit refused: ' || r;
+  assert (r -> 'data' -> 'accounts' -> 0 -> 'wallets' -> 0 ->> 'balance')::numeric = 550000, 'refusal returns the saved copy';
+  -- Back under the limit, then other currencies count at the stored rate (USD 400 = ₦660,000).
+  r := public.save_vault(2, '{"accounts":[{"id":"a","currency":"NGN","main":0,"wallets":[{"balance":100000}]}]}');
+  assert (r ->> 'version')::int = 3, 'under the limit: ' || r;
+  r := public.save_vault(3, '{"accounts":[{"id":"a","currency":"NGN","wallets":[{"balance":100000}]},{"id":"b","currency":"USD","wallets":[{"balance":400}]}]}');
+  assert r ->> 'reason' = 'allocation_limit', 'USD converted to NGN: ' || r;
+  r := public.save_vault(3, '{"accounts":[{"id":"a","currency":"NGN","wallets":[{"balance":100000}]},{"id":"b","currency":"USD","wallets":[{"balance":200}]}]}');
+  assert (r ->> 'version')::int = 4, 'within the limit with USD: ' || r;
+  begin
+    perform public.set_fx_rates('{"NGN":1}');
+    assert false, 'authenticated cannot set rates';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+-- A paid plan raises the limit (Senior: ₦10,000,000).
+reset role;
+insert into public.subscriptions (user_id, tier, status, current_period_end) values ('33333333-3333-4333-8333-333333333333', 'Senior', 'active', now() + interval '20 days');
+set local role authenticated;
+do $$
+declare r jsonb;
+begin
+  r := public.save_vault(4, '{"accounts":[{"id":"a","currency":"NGN","wallets":[{"balance":9000000}]}]}');
+  assert (r ->> 'version')::int = 5, 'Senior may hold more: ' || r;
+end $$;
+reset role;
+set local role service_role;
+do $$ begin
+  perform public.set_fx_rates('{"NGN":1500,"bad":2,"USD":"x"}');
+  assert (select per_usd from public.fx_rates where code = 'NGN') = 1500, 'live rates stored';
+  assert not exists (select 1 from public.fx_rates where code = 'bad'), 'invalid codes ignored';
+end $$;
+
 -- ---- deleting a user removes their data
 reset role;
 delete from auth.users where id = '11111111-1111-4111-8111-111111111111';
 do $$ begin
-  assert (select count(*) from public.vaults) = 0 and (select count(*) from public.profiles where id = '11111111-1111-4111-8111-111111111111') = 0, 'cascade delete';
+  assert (select count(*) from public.vaults where user_id = '11111111-1111-4111-8111-111111111111') = 0 and (select count(*) from public.profiles where id = '11111111-1111-4111-8111-111111111111') = 0, 'cascade delete';
+  assert (select count(*) from public.memberships where user_id = '11111111-1111-4111-8111-111111111111') = 0, 'membership deleted with the user';
 end $$;
 
 rollback;

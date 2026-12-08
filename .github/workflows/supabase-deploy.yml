@@ -123,6 +123,48 @@ jobs:
           echo "Auth Site URL set to $site"
           if [ -n "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then echo "Google sign-in enabled"; else echo "Google sign-in not configured (add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET secrets)"; fi
 
+      - name: Email sending (Resend) and email templates
+        if: steps.cfg.outputs.ready == 'true'
+        working-directory: backend/supabase/templates
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          EMAIL_FROM_NAME: ${{ vars.EMAIL_FROM_NAME }}
+        run: |
+          # With RESEND_API_KEY set, Resend replaces Supabase's built-in mailer and the branded templates go in.
+          body=$(jq -n --rawfile c confirmation.html --rawfile r recovery.html --rawfile e email_change.html '{
+            mailer_subjects_confirmation: "Confirm your RAYFOLIO account", mailer_templates_confirmation_content: $c,
+            mailer_subjects_recovery: "Reset your RAYFOLIO password", mailer_templates_recovery_content: $r,
+            mailer_subjects_email_change: "Confirm your new RAYFOLIO email", mailer_templates_email_change_content: $e}')
+          key=$(printf '%s' "$RESEND_API_KEY" | tr -d '[:space:]')
+          if [ -n "$key" ]; then
+            echo "::add-mask::$key"
+            from=$(printf '%s' "$EMAIL_FROM" | tr -d '[:space:]')
+            if [ -z "$from" ]; then
+              from="onboarding@resend.dev"
+              echo "::warning::EMAIL_FROM is not set: sending from onboarding@resend.dev, which Resend only delivers to your own Resend account email. Verify a domain in Resend and set the EMAIL_FROM variable (e.g. no-reply@yourdomain.com)."
+            else
+              domain=${from#*@}
+              domains=$(curl -sS https://api.resend.com/domains -H "Authorization: Bearer $key" || true)
+              status=$(echo "$domains" | jq -r --arg d "$domain" '[.data[]? | select(.name == $d)][0].status // empty' 2>/dev/null || true)
+              if [ -n "$status" ]; then echo "Resend domain $domain: $status"; [ "$status" = verified ] || echo "::warning::$domain is not verified in Resend yet ($status): emails to other people will fail until it is. Add the DNS records Resend shows for it."
+              elif echo "$domains" | grep -q restricted_api_key; then echo "Resend key is send-only, so the domain check is skipped (fine)."
+              else echo "::warning::$domain is not in your Resend account: add and verify it under Resend → Domains."; fi
+            fi
+            body=$(echo "$body" | jq --arg k "$key" --arg f "$from" --arg n "${EMAIL_FROM_NAME:-RAYFOLIO}" '. + {
+              smtp_host: "smtp.resend.com", smtp_port: "465", smtp_user: "resend", smtp_pass: $k,
+              smtp_admin_email: $f, smtp_sender_name: $n, smtp_max_frequency: 60, rate_limit_email_sent: 30}')
+          else
+            # Supabase's free plan only takes custom templates together with your own SMTP.
+            echo "::warning::RESEND_API_KEY is not set: Supabase's built-in mailer is used, which only reaches your Supabase team's emails and sends 2 an hour. Email templates are left as they are."
+            exit 0
+          fi
+          code=$(curl -sS -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "Content-Type: application/json" \
+            -d "$body" -o /tmp/mail.json -w '%{http_code}')
+          if [ "$code" != 200 ]; then echo "::error::Updating email settings failed (HTTP $code)"; jq -r '.message // .' /tmp/mail.json | head -c 600; exit 1; fi
+          echo "Email templates updated"; [ -n "$key" ] && echo "Emails now go through Resend from ${EMAIL_FROM_NAME:-RAYFOLIO} <$from>, up to 30 an hour" || true
+
       - name: Check the AI key (same request shape as the planner)
         if: steps.cfg.outputs.ready == 'true'
         env:

@@ -1,3 +1,4 @@
+import type { CoachAction } from "./coachActions";
 import type { Currency } from "./currency";
 import type { Detected } from "./detect";
 import type { ServerPlan } from "./api";
@@ -23,7 +24,8 @@ export type Wallet = {
   reason?: string;
 };
 
-export type TxType = "inflow" | "expense" | "fund" | "move" | "goal" | "exchange";
+/** "transfer": money moved between the user's own profiles (never income or spending). */
+export type TxType = "inflow" | "expense" | "fund" | "move" | "goal" | "exchange" | "transfer";
 export type TxStatus = "Completed" | "Pending" | "Exception" | "Overspend";
 
 export type Transaction = {
@@ -36,11 +38,21 @@ export type Transaction = {
   toWalletId?: string;
   category?: string;
   status: TxStatus;
+  /** Both sides of a transfer between profiles share this id. */
+  linkId?: string;
+  /** When it was recorded (ms). Older records have none; streaks, the Journey and Wrapped use only dated ones. */
+  at?: number;
+  /** Made by RAYFOLIO, not the member (e.g. funding undone at the plan limit); never counts toward achievements. */
+  system?: boolean;
 };
 
 export type Frequency = "Weekly" | "Bi-Weekly" | "Monthly" | "Milestone Pace";
 
 export type Goal = { id: string; name: string; icon: string; target: number; saved: number; frequency: Frequency };
+
+export type CoachSuggestion = { action: CoachAction; status: "pending" | "applied" | "dismissed" };
+/** One message in an account's AI coach chat (kept with the account, so it syncs). */
+export type CoachMsg = { id: string; who: "me" | "ai"; text: string; actions?: CoachSuggestion[]; at: number };
 
 export type Account = {
   id: string;
@@ -57,6 +69,19 @@ export type Account = {
   /** What the user told the AI planner when creating this account (reused for new accounts). */
   context?: string[];
   notes?: string;
+  /** What the user does (several allowed) and, for business owners, their business in their own words. */
+  activities?: string[];
+  businessType?: string;
+  /** Wallets put away: kept with their records, out of plans and the allocation limit. */
+  archived?: Wallet[];
+  /** The AI coach conversation for this account, newest last (capped). */
+  coach?: CoachMsg[];
+  /** When the profile was created (ms); missing on older profiles. */
+  createdAt?: number;
+  /** The 30-Day Money Discipline Journey, once started. */
+  journey?: { startedAt: number };
+  /** The plan challenge the user joined (Mastermind: Manager, Legacy: Partner). */
+  challenge?: { kind: "mastermind" | "legacy"; startedAt: number };
   /** behaviour counters feeding the discipline score */
   stats: { reallocations: number; exceptions: number; overspends: number; planAdjusts: number };
 };

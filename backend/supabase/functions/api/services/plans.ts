@@ -21,3 +21,6 @@ export const AI_LIMITS: Record<Tier, { plan: number; coach: number }> = {
 };
 
 export const isPaidTier = (t: unknown): t is PaidTier => typeof t === "string" && (PAID_TIERS as string[]).includes(t);
+
+/** Membership titles on the card (master AI script, section 16C); they follow the active plan. */
+export const TITLES: Record<Tier, string> = { Junior: "The Rising Star", Senior: "The Achiever", Manager: "The Strategist", Partner: "The Legacy Member" };

@@ -135,6 +135,24 @@ supabase functions deploy api --use-api
 
 Then set Site URL and the redirect URLs `<site>/signin` and `<site>/reset-password` in Authentication → URL Configuration.
 
+## Emails (Resend)
+
+Supabase's built-in mailer only delivers to your Supabase team's own addresses, 2 an hour, so
+sign-up confirmations and password resets go through [Resend](https://resend.com) instead.
+The deploy workflow sets it up, along with the branded templates in `templates/`:
+
+1. In Resend, add your domain under **Domains** and add the DNS records it shows at your domain
+   registrar; wait until it says *Verified*.
+2. Create an API key (**Sending access** is enough).
+3. In GitHub → Settings → Secrets and variables → Actions add:
+   - secret `RESEND_API_KEY`
+   - variable `EMAIL_FROM`, e.g. `no-reply@yourdomain.com` (must be on the verified domain)
+   - optional variable `EMAIL_FROM_NAME` (default `RAYFOLIO`)
+4. Push any change under `backend/supabase/` (or re-run the deploy) and check the
+   "Email sending" step.
+
+Without a verified domain Resend only delivers to your own Resend account email.
+
 ## Plans
 
 | Tier | Price / month | AI plans / day | Coach messages / day |
@@ -145,3 +163,14 @@ Then set Site URL and the redirect URLs `<site>/signin` and `<site>/reset-passwo
 | Partner | ₦10,000 | 100 | 1,000 |
 
 Limits live in `services/plans.ts`. A failed renewal keeps the paid tier for a 3-day grace period.
+
+### Allocation limit
+
+The combined balance of active wallets across all of a member's profiles, in NGN, is capped per plan: Junior ₦500,000, Senior ₦10,000,000, Manager ₦100,000,000, Partner unlimited. The Main Wallet and archived wallets don't count. The app stops funding at the limit, and `save_vault` checks it again on the server (migration `20261207180000_allocation_limit.sql`):
+
+- a save that **adds** to active wallets beyond the limit (5% margin for exchange-rate differences) is refused with `reason: "allocation_limit"` and the saved copy. The app then keeps all its changes and undoes only the unsaved wallet funding that went over, newest first, putting it back in the Main Wallet (`undoExcessFunding` in `web/src/lib/limits.ts`); if that isn't enough, it restores the saved copy;
+- a save that doesn't add (spending, moving, archiving) is always kept, so going over after a downgrade loses nothing;
+- the first upload of data made before sign-in is kept whatever it holds;
+- other currencies are converted with `public.fx_rates`, which the `/v1/fx` endpoint refreshes from live rates.
+
+The caps are also in `allocation_cap()` in that migration and in `web/src/lib/plans.ts`; change all three together.

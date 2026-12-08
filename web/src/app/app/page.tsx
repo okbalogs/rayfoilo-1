@@ -6,6 +6,7 @@ import { motion } from "motion/react";
 import { useActions } from "@/components/app/Actions";
 import { TxRow } from "@/components/app/bits";
 import { DetectedInbox, DetectionSetup } from "@/components/app/Detection";
+import { MembershipStrip } from "@/components/app/MembershipStrip";
 import { Bar, Button, Card, Empty, IconTile, ScoreRing, cn } from "@/components/ui";
 import { money } from "@/lib/currency";
 import { disciplineScore, scoreBand } from "@/lib/score";
@@ -44,6 +45,7 @@ export default function Home() {
       </div>
 
       <DetectedInbox />
+      <MembershipStrip />
 
       <div className="grid gap-3 sm:gap-4 xl:grid-cols-[1.6fr_1fr]">
         {/* Balance hero */}

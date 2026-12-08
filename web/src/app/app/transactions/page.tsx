@@ -19,6 +19,7 @@ const FILTERS: { k: "all" | TxType; l: string }[] = [
   { k: "move", l: "Moves" },
   { k: "goal", l: "Goals" },
   { k: "exchange", l: "Exchange" },
+  { k: "transfer", l: "Transfers" },
 ];
 
 export default function Transactions() {

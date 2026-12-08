@@ -5,8 +5,10 @@ import { ArrowLeft, ArrowRight, Check, Plus, RotateCw, Sparkles, Trash2, WifiOff
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { Bar, Button, IconTile, Logo, chipCls, cn, inputCls } from "@/components/ui";
-import { BUDGET_SUGGESTIONS, OCCUPATION_SUGGESTIONS, uid, validatePlan } from "@/lib/allocation";
+import { BUDGET_SUGGESTIONS, uid, validatePlan } from "@/lib/allocation";
 import { planWithAI, type PlanResult } from "@/lib/ai";
+import { api, ApiError, type Membership } from "@/lib/api";
+import { MembershipCard } from "@/components/MembershipCard";
 import { startCheckout } from "@/lib/billing";
 import { HOME } from "@/lib/native/platform";
 import { CURRENCIES, CURRENCY_CODES, money, type Currency } from "@/lib/currency";
@@ -14,11 +16,15 @@ import { PLANS } from "@/lib/plans";
 import { useStore } from "@/lib/store";
 import type { Account, Wallet } from "@/lib/types";
 
-type Step = "account" | "budget" | "occupation" | "context" | "thinking" | "review" | "validate" | "plan";
-const STAGE: Record<Step, number> = { account: 1, budget: 2, occupation: 2, context: 2, thinking: 2, review: 3, validate: 4, plan: 5 };
-const STAGE_NAME = ["", "Account", "AI allocation", "Plan review", "Validation", "Plan setup", "Dashboard"];
+type Step = "account" | "occupation" | "business" | "budget" | "context" | "thinking" | "review" | "validate" | "plan" | "ready" | "member";
+const STAGE: Record<Step, number> = { account: 1, occupation: 1, business: 1, budget: 2, context: 2, thinking: 2, review: 3, validate: 4, plan: 5, ready: 6, member: 6 };
+const STAGE_NAME = ["", "Account", "AI allocation", "Plan review", "Validation", "Plan setup", "Membership"];
 
 const ease = [0.16, 1, 0.3, 1] as const;
+
+/** RF's first question (master AI script, section 4). More than one can be picked. */
+const ACTIVITIES = ["Student", "Employed", "Government Employee", "Business Owner", "Freelancer", "Self-employed", "Trader", "Consultant", "Content Creator", "Artisan", "Retired", "Unemployed", "Other"];
+const BUSINESS_EXAMPLES = ["Small chops", "Clothing", "Wigs & hair", "POS", "Supermarket", "Restaurant", "Electronics", "Importation"];
 
 const CONTEXT_CHIPS = ["Pays rent", "Supports family", "Has children in school", "Paying off debt", "Irregular income", "Runs a generator", "Commutes daily", "Saving for something big"];
 
@@ -27,9 +33,11 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
   const { state, actions } = useStore();
   // An extra account starts from what the user already told us for their first one.
   const main = addAccount ? state.accounts[0] : undefined;
-  const [step, setStep] = useState<Step>(addAccount ? "account" : "budget");
+  const [step, setStep] = useState<Step>(addAccount ? "account" : "occupation");
   const [budget, setBudget] = useState<number>(0);
-  const [occupation, setOccupation] = useState("");
+  const [activities, setActivities] = useState<string[]>([]);
+  const [otherActivity, setOtherActivity] = useState("");
+  const [businessType, setBusinessType] = useState("");
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [name, setName] = useState(addAccount ? "" : "Personal");
   const [kind, setKind] = useState<Account["kind"]>("Personal");
@@ -38,6 +46,13 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
   const [context, setContext] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [ai, setAi] = useState<Omit<PlanResult, "wallets"> | null>(null);
+
+  const isBusiness = kind === "Business";
+  const ownsBusiness = activities.includes("Business Owner");
+  const picked = activities.map((a) => (a === "Other" ? otherActivity.trim() || "Other" : a));
+  // One line for the planner and the offline blueprints (which match keywords in it).
+  const occupation = (isBusiness ? [businessType.trim() && `${businessType.trim()} business`, "Business Owner"].filter(Boolean).join(", ") : picked.join(", ")).slice(0, 80);
+  const afterOccupation: Step = ownsBusiness && !isBusiness && !addAccount ? "business" : "budget";
 
   useEffect(() => {
     if (state.hydrated && !state.user) router.replace("/signup");
@@ -50,7 +65,9 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
     const request = {
       budget,
       currency,
-      occupation: occupation.trim(),
+      occupation: occupation.trim() || "Custom",
+      activities: picked,
+      businessType: ownsBusiness || isBusiness ? businessType.trim() || undefined : undefined,
       context,
       notes: notes.trim(),
       account: { name: name.trim() || (kind === "Business" ? "Business" : "Personal"), kind },
@@ -86,7 +103,35 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
       wallets,
       context,
       notes: notes.trim(),
+      activities: picked,
+      businessType: businessType.trim() || undefined,
     });
+    // Several activities: offer a separate business profile so salary and sales don't mix.
+    if (!addAccount && ownsBusiness && !isBusiness)
+      actions.notify(`Running ${businessType.trim() ? `your ${businessType.trim()} business` : "a business"}? Add a Business profile from the account switcher to keep its money separate.`, "info");
+    // First account: the Membership ID is the very last step (master AI script, sections 15-16).
+    if (!addAccount) return setStep("ready");
+    await done();
+  }
+
+  const [member, setMember] = useState<Membership | null>(null);
+  const [claiming, setClaiming] = useState(false);
+  const [claimErr, setClaimErr] = useState("");
+
+  async function claim() {
+    setClaiming(true);
+    setClaimErr("");
+    try {
+      setMember(await api.claimMembership());
+      setStep("member");
+    } catch (e) {
+      setClaimErr(e instanceof ApiError ? e.message : "Couldn't reach RAYFOLIO. Try again.");
+    } finally {
+      setClaiming(false);
+    }
+  }
+
+  async function done() {
     if (!needsPayment) return router.push("/app");
     // The account is saved; now pay for the plan on Paystack.
     setPaying(true);
@@ -99,7 +144,7 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
   }
 
   const stage = STAGE[step];
-  const back = { account: null, budget: addAccount ? "account" : null, occupation: "budget", context: "occupation", thinking: null, review: "context", validate: "review", plan: "validate" }[step] as Step | null;
+  const back = { account: null, occupation: addAccount ? "account" : null, business: addAccount ? "account" : "occupation", budget: isBusiness && addAccount ? "business" : ownsBusiness && !addAccount ? "business" : "occupation", context: "budget", thinking: null, review: "context", validate: "review", plan: "validate", ready: null, member: null }[step] as Step | null;
 
   return (
     <div className="min-h-dvh bg-paper text-fg">
@@ -142,12 +187,14 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
                   e.preventDefault();
                   // Start from the answers given for the first account (all still editable).
                   if (main) {
-                    if (!occupation && main.occupation !== "Custom") setOccupation(main.occupation);
+                    if (!activities.length && main.activities?.length) setActivities(main.activities);
+                    if (!businessType && main.businessType) setBusinessType(main.businessType);
                     if (!context.length && main.context?.length) setContext(main.context);
                     if (!notes && main.notes) setNotes(main.notes);
                     if (currency === "NGN") setCurrency(main.currency);
                   }
-                  setStep("budget");
+                  // A business profile needs the business; a personal one starts from what they do.
+                  setStep(kind === "Business" ? "business" : "occupation");
                 }}
                 className="mt-8 grid max-w-2xl gap-5"
               >
@@ -173,13 +220,14 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
 
           {step === "budget" && (
             <Panel key="budget">
-              <Kicker>Question 1 of 2</Kicker>
+              <Kicker>{isBusiness ? "Business budget" : "Your budget"}</Kicker>
               <H>How much do you want to plan this month?</H>
+              <p className="mt-3 max-w-xl text-fg-2">RF splits this amount across your wallets. It&apos;s a plan, not a bank balance, and you can change it any time.</p>
               <form
                 id="f-budget"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (budget > 0) setStep("occupation");
+                  if (budget > 0) setStep("context");
                 }}
                 className="mt-8 sm:mt-10"
               >
@@ -222,37 +270,85 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
 
           {step === "occupation" && (
             <Panel key="occupation">
-              <Kicker>Question 2 of 2</Kicker>
-              <H>What do you do for a living?</H>
-              <p className="mt-4 max-w-xl text-fg-2">Your job shapes your wallets. A nurse&apos;s shifts, a freelancer&apos;s dry months and a trader&apos;s stock all need different plans.</p>
+              {!addAccount && (
+                <RfSays className="mb-8">
+                    <span className="font-semibold text-fg">Welcome to RAYFOLIO{state.user?.firstName ? `, ${state.user.firstName}` : ""}! I&apos;m RF, your personal financial companion.</span> I&apos;m here to help you give your money a purpose, organise your finances and build better habits. I&apos;ll ask just a few important questions so I can create a structure that works for you.
+                </RfSays>
+              )}
+              <Kicker>Pick all that apply</Kicker>
+              <H small>To help me organise your finances properly, what best describes what you currently do?</H>
               <form
                 id="f-occ"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (occupation.trim()) setStep("context");
+                  if (activities.length) setStep(afterOccupation);
+                }}
+                className="mt-8"
+              >
+                <div className="flex flex-wrap gap-2" role="group" aria-label="What you do">
+                  {ACTIVITIES.map((o) => {
+                    const on = activities.includes(o);
+                    return (
+                      <button type="button" key={o} aria-pressed={on} onClick={() => setActivities(on ? activities.filter((x) => x !== o) : [...activities, o])} className={cn(chipCls(on), "h-11 px-4")}>
+                        {on && <Check size={14} strokeWidth={3} className="-ml-1 mr-1 inline" />}
+                        {o}
+                      </button>
+                    );
+                  })}
+                </div>
+                {activities.includes("Other") && (
+                  <input autoFocus value={otherActivity} onChange={(e) => setOtherActivity(e.target.value.slice(0, 40))} placeholder="What do you do?" className={cn(inputCls, "mt-4 max-w-md")} aria-label="Other activity" />
+                )}
+                {activities.length > 1 && <p className="mt-4 max-w-xl text-sm text-fg-3">Got it. Different roles often mean different income and responsibilities, so I&apos;ll keep that in mind.</p>}
+              </form>
+              <Footer>
+                <Button size="lg" variant="dark" type="submit" form="f-occ" disabled={!activities.length} className="w-full sm:w-auto">
+                  Continue <ArrowRight size={18} />
+                </Button>
+              </Footer>
+            </Panel>
+          )}
+
+          {step === "business" && (
+            <Panel key="business">
+              <Kicker>{isBusiness ? "Your business" : "One more thing"}</Kicker>
+              <H small>What type of business do you operate?</H>
+              <p className="mt-3 max-w-xl text-fg-2">Describe it in your own words. I&apos;ll use it to suggest wallets that fit how your business actually runs.</p>
+              <form
+                id="f-biz"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setStep("budget");
                 }}
                 className="mt-8"
               >
                 <input
                   autoFocus
-                  value={occupation}
-                  onChange={(e) => setOccupation(e.target.value)}
-                  placeholder="e.g. Nurse, Student, Developer"
-                  className="heading h-16 w-full rounded-[22px] border-2 border-ink-800/10 bg-white px-5 text-2xl outline-none placeholder:text-ink-800/20 focus:border-ink-800 sm:h-20 sm:text-3xl"
-                  aria-label="Occupation"
+                  value={businessType}
+                  onChange={(e) => setBusinessType(e.target.value.slice(0, 120))}
+                  placeholder="e.g. Small chops business, wig and hair sales"
+                  className={cn(inputCls, "max-w-2xl")}
+                  aria-label="Type of business"
                 />
                 <div className="mt-4 flex flex-wrap gap-2">
-                  {OCCUPATION_SUGGESTIONS.map((o) => (
-                    <button type="button" key={o} onClick={() => setOccupation(o)} className={chipCls(occupation === o)}>
+                  {BUSINESS_EXAMPLES.map((o) => (
+                    <button type="button" key={o} onClick={() => setBusinessType(o)} className={chipCls(businessType === o)}>
                       {o}
                     </button>
                   ))}
                 </div>
               </form>
               <Footer>
-                <Button size="lg" variant="dark" type="submit" form="f-occ" disabled={!occupation.trim()} className="w-full sm:w-auto">
-                  Continue <ArrowRight size={18} />
-                </Button>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Button size="lg" variant="dark" type="submit" form="f-biz" disabled={isBusiness && !businessType.trim()} className="w-full sm:w-auto">
+                    Continue <ArrowRight size={18} />
+                  </Button>
+                  {!isBusiness && (
+                    <Button size="lg" variant="ghost" onClick={() => setStep("budget")} className="w-full sm:w-auto">
+                      Skip for now
+                    </Button>
+                  )}
+                </div>
               </Footer>
             </Panel>
           )}
@@ -302,7 +398,7 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
                 </div>
                 <Kicker>RF AI is designing your wallets</Kicker>
                 <h2 className="heading mt-3 text-3xl sm:text-5xl">
-                  {occupation} on {money(budget, currency)}
+                  {occupation || "Your plan"} on {money(budget, currency)}
                 </h2>
                 <p className="mt-3 text-fg-2">{context.length ? `Taking into account: ${context.join(", ").toLowerCase()}.` : "Balancing needs, savings and a buffer."}</p>
               </div>
@@ -481,13 +577,71 @@ export function Onboarding({ addAccount = false }: { addAccount?: boolean }) {
               </div>
               <Footer>
                 <Button size="lg" variant="dark" onClick={finish} disabled={paying || budget > (PLANS.find((p) => p.tier === tier)?.capValue ?? 0)} className="w-full sm:w-auto">
-                  {paying ? "Opening Paystack…" : needsPayment ? `Continue to payment · ${PLANS.find((p) => p.tier === tier)?.price}` : `Start with ${tier}`} <ArrowRight size={18} />
+                  {paying ? "Opening Paystack…" : !addAccount ? "Create my wallets" : needsPayment ? `Continue to payment · ${PLANS.find((p) => p.tier === tier)?.price}` : `Start with ${tier}`} <ArrowRight size={18} />
+                </Button>
+              </Footer>
+            </Panel>
+          )}
+
+          {step === "ready" && (
+            <Panel key="ready">
+              <RfSays>
+                <span className="font-semibold text-fg">Excellent! Your RAYFOLIO financial space is ready.</span> Your wallets have been successfully created, and you&apos;re now set to start organising your finances. There&apos;s just one final step before we officially get started. Let&apos;s get your RAYFOLIO Membership ID!
+              </RfSays>
+              <div className="mt-8 grid max-w-2xl gap-3 sm:grid-cols-3">
+                {wallets.slice(0, 6).map((w) => (
+                  <div key={w.id} className="flex items-center gap-3 rounded-2xl border border-ink-800/10 bg-white p-3">
+                    <IconTile icon={w.icon} color={w.color} size={36} />
+                    <span className="min-w-0 truncate text-sm font-semibold">{w.name}</span>
+                  </div>
+                ))}
+              </div>
+              {claimErr && <p className="mt-6 text-sm font-semibold text-coral">{claimErr}</p>}
+              <Footer>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Button size="lg" variant="dark" onClick={claim} disabled={claiming} className="w-full sm:w-auto">
+                    <Sparkles size={18} /> {claiming ? "Generating your ID…" : "Get my Membership ID"}
+                  </Button>
+                  {claimErr && (
+                    <Button size="lg" variant="ghost" onClick={done} className="w-full sm:w-auto">
+                      Later, from Membership
+                    </Button>
+                  )}
+                </div>
+              </Footer>
+            </Panel>
+          )}
+
+          {step === "member" && member && (
+            <Panel key="member">
+              <Kicker>Membership</Kicker>
+              <H small>You&apos;re officially part of RAYFOLIO!</H>
+              <motion.div initial={{ opacity: 0, y: 24, rotateX: 18 }} animate={{ opacity: 1, y: 0, rotateX: 0 }} transition={{ duration: 0.9, ease }} className="mt-8" style={{ perspective: 900 }}>
+                <MembershipCard m={member} />
+              </motion.div>
+              <RfSays className="mt-8">
+                <span className="font-semibold text-fg">Congratulations! Your membership ID is ready</span>, and your membership card is available on your dashboard. You can view and share it anytime from your Profile/Membership section. I&apos;m RF, your personal financial companion, and I&apos;ll be here to help you every step of the way.
+                <span className="mt-3 block font-semibold text-fg">Your money. Your plan. Your progress. Give Your Money A Job.</span>
+              </RfSays>
+              <Footer>
+                <Button size="lg" variant="dark" onClick={done} disabled={paying} className="w-full sm:w-auto">
+                  {paying ? "Opening Paystack…" : needsPayment ? `Continue to payment · ${PLANS.find((p) => p.tier === tier)?.price}` : "Go to my dashboard"} <ArrowRight size={18} />
                 </Button>
               </Footer>
             </Panel>
           )}
         </AnimatePresence>
       </main>
+    </div>
+  );
+}
+
+/** A message from RF, the AI companion. */
+function RfSays({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <div className={cn("flex max-w-2xl gap-3 rounded-3xl bg-subtle p-5", className)}>
+      <Sparkles size={20} className="mt-0.5 shrink-0 text-ink-700" />
+      <p className="text-[15px] leading-relaxed text-fg-2">{children}</p>
     </div>
   );
 }

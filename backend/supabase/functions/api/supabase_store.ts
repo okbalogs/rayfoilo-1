@@ -1,6 +1,10 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Env } from "./env.ts";
-import type { Payment, Store, Subscription } from "./store.ts";
+import type { Membership, Payment, Store, Subscription } from "./store.ts";
+import type { Tier } from "./services/plans.ts";
+
+type MemberRow = { user_id?: string; member_id: string; public_verify: boolean; created_at: string };
+const toMember = (r: MemberRow): Membership => ({ memberId: r.member_id, publicVerify: r.public_verify, createdAt: new Date(r.created_at) });
 
 type SubRow = { user_id: string; tier: Subscription["tier"]; status: Subscription["status"]; plan_code: string | null; customer_code: string | null; subscription_code: string | null; email_token: string | null; current_period_end: string | null };
 
@@ -114,6 +118,31 @@ export function supabaseStore(env: Env): Store {
       check(await admin.from("webhook_events").delete().eq("id", id), "forgetWebhook");
     },
 
+    async claimMembership(userId, tier) {
+      const rows = check(await admin.rpc("claim_membership", { p_user: userId, p_tier: tier }), "claim_membership") as MemberRow[];
+      return toMember(rows[0]);
+    },
+    async getMembership(userId) {
+      const r = check(await admin.from("memberships").select("member_id,public_verify,created_at").eq("user_id", userId).maybeSingle(), "getMembership") as MemberRow | null;
+      return r ? toMember(r) : undefined;
+    },
+    async findMembership(memberId) {
+      const r = check(await admin.from("memberships").select("user_id,member_id,public_verify,created_at").eq("member_id", memberId).maybeSingle(), "findMembership") as MemberRow | null;
+      return r ? { ...toMember(r), userId: r.user_id! } : undefined;
+    },
+    async setMembershipVisibility(userId, publicVerify) {
+      check(await admin.from("memberships").update({ public_verify: publicVerify }).eq("user_id", userId), "setMembershipVisibility");
+    },
+    async tierHistory(userId) {
+      const rows = check(await admin.from("membership_history").select("tier,at").eq("user_id", userId).order("at", { ascending: false }).limit(50), "tierHistory") as { tier: Tier; at: string }[];
+      return rows.map((r) => ({ tier: r.tier, at: new Date(r.at) }));
+    },
+    async addTierHistory(userId, tier) {
+      check(await admin.from("membership_history").insert({ user_id: userId, tier }), "addTierHistory");
+    },
+    async saveFxRates(rates) {
+      check(await admin.rpc("set_fx_rates", { p_rates: rates }), "set_fx_rates");
+    },
     async takeAiQuota(userId, kind) {
       return check(await admin.rpc("take_ai_quota", { p_user: userId, p_kind: kind }), "take_ai_quota") as number;
     },
